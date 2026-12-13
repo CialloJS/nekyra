@@ -22,6 +22,9 @@ permissions:
 env:
   # 前端产物编译期嵌进二进制（rust-embed），必须先于 cargo build
   WEBUI_DIR: webui
+  # 桥模块 .so 链接的目标 glibc 版本。不能低于 2.30：当前 rustc 的 std 已经
+  # 用到 2.30 的符号；2.31 对应 Ubuntu 20.04，覆盖主流发行版。
+  GLIBC: '2.31'
 
 jobs:
   build:
@@ -76,12 +79,25 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: cross
+      # 桥模块要产 glibc 动态链接的 .so：cross 的 gnu 镜像自带老 glibc（2.23），
+      # 装不下当前 rustc 的 std（已要求 2.30 的符号），容器里连 build script 都
+      # 跑不起来。改用 zig 做链接器，glibc 版本由目标三元组后缀精确指定。
+      - name: 安装 cargo-zigbuild
+        if: runner.os == 'Linux'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+      - name: 安装 zig
+        if: runner.os == 'Linux'
+        uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.13.0
 
       # 三、编译。
       # Windows：一气呵成，主程序与桥模块都是本机目标。
       # Linux：--workspace 在 musl 下编不过——musl 默认 crt-static，rustc 拒绝为
-      # 它产 cdylib；桥模块 .so 本来就是给 QQNT 动态加载的（QQNT 官方 Linux 版
-      # 自身要求 glibc 2.28+），所以主程序用 musl 静态、桥模块单独编 gnu 动态。
+      # 它产 cdylib；桥模块 .so 本来就是给 QQNT 动态加载的，所以主程序用 musl
+      # 静态、桥模块单独编 glibc 动态（版本见 GLIBC 变量）。
       - name: 编译（Windows）
         if: runner.os == 'Windows'
         run: cargo build --workspace --release --target ${{ matrix.target }} --locked
@@ -89,7 +105,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           cross build --release --target ${{ matrix.target }} --locked -p nekyra
-          cross build --release --target ${{ matrix.gnu-target }} --locked -p nekyra-proton
+          cargo zigbuild --release --locked -p nekyra-proton \
+            --target "${{ matrix.gnu-target }}.${GLIBC}"
 
       # 四、打包：主程序 + 桥模块 + 示例配置 + 说明
       - name: 打包（Windows）
