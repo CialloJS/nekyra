@@ -3,7 +3,8 @@
 # 产物清单：
 #   - Windows x64：nekyra.exe + nekyra_proton.dll + 示例配置（zip）
 #   - Linux x86_64 / aarch64 / armv7：nekyra + libnekyra_proton.so + 示例配置（tar.gz）
-#     统一用 musl 静态链接，不依赖发行版 glibc，主流发行版直接跑
+#     主程序 musl 全静态不依赖 glibc；桥模块 .so 是动态链接的 gnu 构建
+#     （musl crt-static 与 cdylib 互斥，且 .so 本来就要被 QQNT 动态加载）
 name: Release
 
 on:
@@ -34,13 +35,16 @@ jobs:
             builder: cargo
           - os: ubuntu-latest
             target: x86_64-unknown-linux-musl
-            # 交叉目标统一走 cross（容器内自带完整 musl 工具链）
+            # 交叉走 cross（容器内自带完整 musl 工具链）；桥模块另编 gnu
+            gnu-target: x86_64-unknown-linux-gnu
             builder: cross
           - os: ubuntu-latest
             target: aarch64-unknown-linux-musl
+            gnu-target: aarch64-unknown-linux-gnu
             builder: cross
           - os: ubuntu-latest
             target: armv7-unknown-linux-musleabihf
+            gnu-target: armv7-unknown-linux-gnueabihf
             builder: cross
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -59,21 +63,35 @@ jobs:
           npm ci
           npm run build
 
-      # 二、Rust：装目标平台的工具链与构建器
+      # 二、Rust：装目标平台的工具链与构建器（Linux 桥模块另需同架构 gnu 目标）
       - name: 安装 Rust 工具链
         run: |
           rustup toolchain install stable --profile minimal
           rustup target add ${{ matrix.target }}
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            rustup target add "${LINUX_GNU_TARGET}"
+          fi
+        env:
+          LINUX_GNU_TARGET: ${{ matrix.gnu-target }}
       - name: 安装 cross
         if: matrix.builder == 'cross'
         uses: taiki-e/install-action@v2
         with:
           tool: cross
 
-      # 三、编译：--workspace 必须带——nekyra-proton 是独立 cdylib，
-      # 没有任何包依赖它，不带就只编主程序，桥模块的产物不会出来
-      - name: 编译
-        run: ${{ matrix.builder }} build --workspace --release --target ${{ matrix.target }} --locked
+      # 三、编译。
+      # Windows：一气呵成，主程序与桥模块都是本机目标。
+      # Linux：--workspace 在 musl 下编不过——musl 默认 crt-static，rustc 拒绝为
+      # 它产 cdylib；桥模块 .so 本来就是给 QQNT 动态加载的（QQNT 官方 Linux 版
+      # 自身要求 glibc 2.28+），所以主程序用 musl 静态、桥模块单独编 gnu 动态。
+      - name: 编译（Windows）
+        if: runner.os == 'Windows'
+        run: cargo build --workspace --release --target ${{ matrix.target }} --locked
+      - name: 编译（Linux）
+        if: runner.os == 'Linux'
+        run: |
+          cross build --release --target ${{ matrix.target }} --locked -p nekyra
+          cross build --release --target ${{ matrix.gnu-target }} --locked -p nekyra-proton
 
       # 四、打包：主程序 + 桥模块 + 示例配置 + 说明
       - name: 打包（Windows）
@@ -93,7 +111,8 @@ jobs:
           out="nekyra-${{ github.ref_name }}-${{ matrix.target }}"
           mkdir "$out"
           cp "target/${{ matrix.target }}/release/nekyra" "$out/"
-          cp "target/${{ matrix.target }}/release/libnekyra_proton.so" "$out/"
+          # 桥模块在 gnu 目标目录下（见编译一步的说明）
+          cp "target/${{ matrix.gnu-target }}/release/libnekyra_proton.so" "$out/"
           cp config.example.toml "$out/"
           cp README.md "$out/"
           tar czf "$out.tar.gz" "$out"

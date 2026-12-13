@@ -15,7 +15,7 @@ Rust 实现的 OneBot 11 端。不重写协议、不开 mock，直接拉起你�
 
 ## 获取
 
-- **直接下载**：[Releases](../../releases) 提供 Windows x64（zip）与 Linux x86_64 / aarch64 / armv7（tar.gz，musl 静态链接，主流发行版通用）的成品包
+- **直接下载**：[Releases](../../releases) 提供 Windows x64（zip）与 Linux x86_64 / aarch64 / armv7（tar.gz，主程序 musl 静态链接；桥模块为 glibc 动态链接，要求 QQNT 可运行的环境）的成品包
 - **自行构建**：见下文
 
 ## 构建
