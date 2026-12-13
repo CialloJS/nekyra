@@ -1,0 +1,18 @@
+[package]
+name = "nekyra-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nekyra-core.workspace = true
+nekyra-config.workspace = true
+nekyra-onebot.workspace = true
+axum.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true

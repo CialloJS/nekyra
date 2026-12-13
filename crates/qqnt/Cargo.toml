@@ -1,0 +1,21 @@
+[package]
+name = "nekyra-qqnt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nekyra-core.workspace = true
+nekyra-config.workspace = true
+async-trait.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+# 媒体段支持 http(s) 直链：只在宿主侧下载，客户端只认本地路径。
+# 加密后端固定用 ring（纯 Rust + 少量 asm），避免 aws-lc 在交叉编译时依赖 cmake。
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+md5 = "0.8.1"
+# 合并转发要改写 gzip 里的 protobuf：解压/重压都用它（ureq 的 gzip 特性已经在用）
+flate2 = "1.1"

@@ -1,0 +1,102 @@
+# 发行版构建：推 tag（v*）或手动触发，产出各平台压缩包并发布 GitHub Release
+#
+# 产物清单：
+#   - Windows x64：nekyra.exe + nekyra_proton.dll + 示例配置（zip）
+#   - Linux x86_64 / aarch64 / armv7：nekyra + libnekyra_proton.so + 示例配置（tar.gz）
+#     统一用 musl 静态链接，不依赖发行版 glibc，主流发行版直接跑
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # 前端产物编译期嵌进二进制（rust-embed），必须先于 cargo build
+  WEBUI_DIR: webui
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            # Windows 用官方 MSVC 工具链，直接 cargo
+            builder: cargo
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            # 交叉目标统一走 cross（容器内自带完整 musl 工具链）
+            builder: cross
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-musl
+            builder: cross
+          - os: ubuntu-latest
+            target: armv7-unknown-linux-musleabihf
+            builder: cross
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      # 一、前端：npm ci + vite build，产出 webui/dist
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ env.WEBUI_DIR }}/package-lock.json
+      - name: 构建前端
+        working-directory: ${{ env.WEBUI_DIR }}
+        run: |
+          npm ci
+          npm run build
+
+      # 二、Rust：装目标平台的工具链与构建器
+      - name: 安装 Rust 工具链
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add ${{ matrix.target }}
+      - name: 安装 cross
+        if: matrix.builder == 'cross'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cross
+
+      # 三、编译：整个 workspace，nekyra 主程序与 nekyra_proton 桥模块一次出齐
+      - name: 编译
+        run: ${{ matrix.builder }} build --release --target ${{ matrix.target }} --locked
+
+      # 四、打包：主程序 + 桥模块 + 示例配置 + 说明
+      - name: 打包（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $out = "nekyra-${{ github.ref_name }}-${{ matrix.target }}"
+          New-Item -ItemType Directory -Path $out
+          Copy-Item target/${{ matrix.target }}/release/nekyra.exe $out/
+          Copy-Item target/${{ matrix.target }}/release/nekyra_proton.dll $out/
+          Copy-Item config.example.toml $out/
+          Copy-Item README.md $out/
+          Compress-Archive -Path $out -DestinationPath "$out.zip"
+      - name: 打包（Linux）
+        if: runner.os == 'Linux'
+        run: |
+          out="nekyra-${{ github.ref_name }}-${{ matrix.target }}"
+          mkdir "$out"
+          cp "target/${{ matrix.target }}/release/nekyra" "$out/"
+          cp "target/${{ matrix.target }}/release/libnekyra_proton.so" "$out/"
+          cp config.example.toml "$out/"
+          cp README.md "$out/"
+          tar czf "$out.tar.gz" "$out"
+
+      # 五、上传：一个平台一个包，全部到 Release
+      - name: 发布到 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            *.zip
+            *.tar.gz

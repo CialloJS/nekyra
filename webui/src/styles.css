@@ -1,0 +1,1793 @@
+/* 设计语言完全对齐本机 QQNT（Windows 版 QQ 9.9.38）。
+ *
+ * 下面所有 `--` 令牌名与取值，全部来自 QQ 渲染进程内存里的真实样式表
+ * （`.q-theme-tokens-light` / `.q-theme-tokens-dark`），不是估算值。
+ * 布局尺寸同理，取自 QQ 组件 CSS 的实测规则：
+ *   --window-title-bar-height : 40px（.window-title-bar 的高度）
+ *   --default-width-aside     : 250px（.recent-contact-item 的宽度）
+ *   --min/max-width-aside     : 180px / 320px
+ *   --font_size_1..5          : 10/12/14/16/18px
+ *   --line_height_1..5        : 14/16/20/22/24px
+ *   --border-radius           : 8px（小圆角 --itbr 为 6px）
+ *   --avatar_size_1/2/3       : 20/32/40px
+ *   会话项 .item__content     : padding 16px，头像 40px + margin-right 8px
+ *   左侧导航项                : 72×72（40px 图标 + 左右各 16px）
+ */
+
+:root {
+  /* —— 品牌色 —— */
+  --brand_standard: #0099ff;
+  --brand_light: #0099ff33;
+  --brand_text: #0099ff;
+  --on_brand_primary: #ffffff;
+
+  /* —— 文字 —— */
+  --text_primary: #000000;
+  --text_primary_light: #00000099;
+  --text_secondary: #00000080;
+  --text_tertiary: #0000004d;
+  --text_link: #2d77e5;
+  --text_white: #ffffff;
+  --on_bg_text: #999999;
+
+  /* —— 图标 —— */
+  --icon_primary: #000000;
+  --icon_secondary: #00000066;
+  --icon_red: #ff3352;
+
+  /* —— 背景 —— */
+  --bg_white: #ffffff;
+  --bg_list: #ffffff;
+  --bg_grey_standard: #f2f2f2;
+  --bg_nav: #f2f2f2;
+  --bg_top_standard: #f2f2f2;
+  --bg_top_light: #ffffff;
+  --bg_bottom_standard: #f5f5f5;
+  --bg_aio_1: #eaf1ff;
+  --bg_aio_2: #fff3ff;
+  --bg_aio_3: #e0ebff;
+  --bg_aio_4: #d6e9ff;
+
+  /* —— 气泡 —— */
+  --bubble_host: #ccebff;
+  --bubble_guest: #ffffff;
+  --on_bubble_host_text: #000000;
+  --bubble_guest_text: #000000;
+
+  /* —— 描边与分割 —— */
+  --divider_standard: #0000000a;
+  --border_standard: #0000000a;
+  --fill_standard_secondary: #0000000a;
+
+  /* —— 交互态 —— */
+  --overlay_hover: #0000000a;
+  --overlay_pressed: #0000001f;
+  --overlay_active: #00000014;
+  --overlay_top: #0000000a;
+
+  /* —— 语义色 —— */
+  --feedback_success: #15d173;
+  --feedback_warning: #ffb300;
+  --feedback_error: #f74c30;
+  --red_standard: #ff5967;
+  --badge_red: #ff5967;
+
+  /* —— 字体阶梯 —— */
+  --font_size_1: 10px;
+  --font_size_2: 12px;
+  --font_size_3: 14px;
+  --font_size_4: 16px;
+  --font_size_5: 18px;
+  /* 只给控制台主读数用：QQ 阶梯到 18px 就断档，仪表盘的数字要 24px 才压得住。
+     只加变量，聊天页没有任何规则引用它。 */
+  --font_size_6: 24px;
+  --line_height_1: 14px;
+  --line_height_2: 16px;
+  --line_height_3: 20px;
+  --line_height_4: 22px;
+  --line_height_5: 24px;
+  --line_height_6: 32px;
+
+  /* —— 尺寸 —— */
+  --border-radius: 8px;
+  --border-radius-s: 6px;
+  --border-radius-l: 12px;
+  --avatar_size_1: 20px;
+  --avatar_size_2: 32px;
+  --avatar_size_3: 40px;
+  --window-title-bar-height: 40px;
+  --default-width-aside: 250px;
+  --min-width-aside: 180px;
+  --max-width-aside: 320px;
+  --nav-bar-width: 72px;
+  --button-height: 30px;
+
+  /* —— 阴影 —— */
+  --shadow_card_rest: 0 2px 4px rgba(0, 0, 0, 0.12);
+  --shadow_flyout: 0 8px 16px rgba(0, 0, 0, 0.14);
+  /* 对话框浮层阴影，取自 q-dialog-main 的 --shadow_bg_middle_primary */
+  --shadow_dialog: 0 4px 12px rgba(0, 0, 0, 0.12);
+
+  /* —— 字重 —— */
+  --font-bold: 600;
+
+  /* 品牌色的 hover / active 混色：QQ 的
+     --nt_brand_standard_2_overlay_hover_brand_2_mix 与 _pressed_ 两个实测值 */
+  --brand_hover: #008deb;
+  --brand_active: #0080d6;
+
+  /* —— 登录窗专用底色 —— */
+  /* 窗口主体、右栏扫码区、输入框填充，三层从亮到暗 */
+  --login-bg: #ffffff;
+  --login-side: #f5f5f5;
+  --login-field: #f2f2f2;
+}
+
+/* 深色主题：同一批令牌的 dark 实测值。QQ 自己用 [q-theme=dark] 切换，
+   这里跟随系统，保持与 QQ「外观：跟随系统」一致。 */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --brand_standard: #0066cc;
+    --brand_light: #0066cc33;
+    --brand_text: #0066cc;
+
+    --text_primary: #ffffffe6;
+    --text_primary_light: #ffffff99;
+    --text_secondary: #ffffff99;
+    --text_tertiary: #ffffff66;
+    --on_bg_text: #808080;
+
+    --icon_primary: #ffffffb3;
+    --icon_secondary: #ffffff80;
+
+    --bg_white: #262626;
+    --bg_list: #1b1b1b;
+    --bg_grey_standard: #1a1a1a;
+    --bg_nav: #111111;
+    --bg_top_standard: #262626;
+    --bg_top_light: #262626;
+    --bg_bottom_standard: #111111;
+    --bg_aio_1: #1d2433;
+    --bg_aio_2: #322933;
+    --bg_aio_3: #141b28;
+    --bg_aio_4: #142131;
+
+    --bubble_host: #666666;
+    --bubble_guest: #3b3b3b;
+    --on_bubble_host_text: #ffffff;
+    --bubble_guest_text: #f2f2f2;
+
+    --divider_standard: #ffffff0a;
+    --border_standard: #ffffff0f;
+    --fill_standard_secondary: #ffffff0f;
+
+    --overlay_hover: #ffffff14;
+    --overlay_pressed: #00000029;
+    --overlay_active: #ffffff1f;
+    --overlay_top: #ffffff0f;
+
+    --shadow_card_rest: 0 2px 4px rgba(0, 0, 0, 0.4);
+    --shadow_flyout: 0 8px 16px rgba(0, 0, 0, 0.5);
+    --shadow_dialog: 0 4px 12px rgba(0, 0, 0, 0.4);
+    --brand_hover: #0077e6;
+    --brand_active: #0059b3;
+
+    /* 深色下右栏扫码区比左栏更深一档，输入框比窗口亮一档 */
+    --login-bg: #1e1e1e;
+    --login-side: #161616;
+    --login-field: #2d2d2d;
+  }
+}
+
+/* 元素级 reset 必须放进 @layer base：
+   层内规则的优先级低于一切未分层规则，Tailwind 的工具类（@layer utilities）
+   才能覆盖它。之前 button { background: none } 是未分层规则，
+   会把所有按钮上的 bg-brand / text-white 等工具类全部压掉。 */
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+  }
+
+  /* 标题/段落/代码块的浏览器默认 margin 一并清掉：
+     控制台没有引 preflight，残留的 margin-block 会把内容顶出容器——
+     顶栏「总览」标题上沿被裁掉、Debug 响应区多出一截空白都是它。
+     聊天页的 .login-title / .gate-hint 等类都自带 margin，不受影响。 */
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6,
+  p,
+  pre,
+  figure,
+  blockquote {
+    margin: 0;
+  }
+
+  body {
+    font-family: 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Segoe UI', system-ui,
+      sans-serif;
+    font-size: var(--font_size_3);
+    line-height: var(--line_height_3);
+    color: var(--text_primary);
+    background: var(--bg_white);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+    /* 正文一律可选中复制：这是网页，不是桌面窗口，禁选只会让人没法复制聊天内容 */
+    user-select: text;
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
+    border: none;
+    background: none;
+    cursor: pointer;
+    padding: 0;
+  }
+
+  input,
+  textarea {
+    font: inherit;
+    color: inherit;
+    user-select: text;
+  }
+}
+
+/* ---------- 登录页 ---------- */
+
+/* QQ 登录窗是贴在灰底上的独立窗口：约 640×440 CSS 像素、8px 圆角、裁掉溢出。
+   窗口里没有「卡片套卡片」，所有内容直接铺在窗口上。 */
+.login {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--bg_grey_standard);
+}
+
+.login-window {
+  display: flex;
+  flex-direction: column;
+  width: 640px;
+  height: 440px;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--border-radius);
+  overflow: hidden;
+  background: var(--login-bg);
+  box-shadow: var(--shadow_dialog);
+}
+
+/* 窗口顶栏 40px，与 QQ 的 --window-title-bar-height 一致：
+   左边留返回箭头的位置，右边是「注册账号 / 菜单 / 关闭」三个无底色按钮。 */
+.login-topbar {
+  flex: none;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+}
+
+.login-back {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--text_secondary);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.login-back:hover {
+  background: var(--overlay_hover);
+  color: var(--text_primary);
+}
+
+/* 选择账号页左上角没有返回，占位让右侧按钮位置和面板页一致 */
+.login-topbar-pad {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+
+.login-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.login-ghost {
+  display: grid;
+  place-items: center;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: var(--font_size_2);
+  line-height: var(--line_height_2);
+  color: var(--text_secondary);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.login-ghost:hover {
+  background: var(--overlay_hover);
+  color: var(--text_primary);
+}
+
+/* 「退出」是按钮，不是纯文字：去掉浏览器默认的按钮外观，其余跟 .login-ghost 一致 */
+.login-lock {
+  border: none;
+  background: none;
+  font-family: inherit;
+}
+
+/* ---------- 视图 1：选择账号登录 ---------- */
+
+.login-home {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 56px 20px;
+  overflow-y: auto;
+}
+
+/* 账号列表回来前的空窗：只占位、不画内容，避免刷新时先双栏再切选号页闪一下 */
+.login-pending {
+  flex: 1;
+  min-height: 0;
+}
+
+.login-title {
+  margin: 0 0 28px;
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: var(--font-bold);
+  color: var(--text_primary);
+}
+
+/* 一排账号头像：68px 圆形，选中的右上角挂一个蓝色对勾徽章 */
+.login-roster {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 20px;
+}
+
+.login-roster-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 76px;
+  color: var(--text_secondary);
+  transition: color 0.15s ease;
+}
+
+.login-roster-item:hover,
+.login-roster-item.picked {
+  color: var(--text_primary);
+}
+
+.login-roster-avatar {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 26px;
+  font-weight: 600;
+  color: var(--on_brand_primary);
+  background: var(--brand_standard);
+  transition: box-shadow 0.15s ease;
+}
+
+/* 选中态：头像外面套一圈品牌色描边 */
+.login-roster-item.picked .login-roster-avatar {
+  box-shadow: 0 0 0 2px var(--brand_standard);
+}
+
+.login-roster-badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--on_brand_primary);
+  background: var(--brand_standard);
+  border: 2px solid var(--login-bg);
+}
+
+.login-roster-name {
+  max-width: 76px;
+  font-size: var(--font_size_2);
+  line-height: var(--line_height_2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 「+」添加账号：和头像同尺寸的浅色圆 */
+.login-roster-add {
+  flex: none;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--text_secondary);
+  background: var(--login-field);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.login-roster-add:hover {
+  background: var(--overlay_hover);
+  color: var(--text_primary);
+}
+
+/* 选择账号页的自动登录开关，居中放在头像下方 */
+.login-home-auto {
+  margin-top: 32px;
+}
+
+.login-home-submit {
+  margin-top: 16px;
+}
+
+/* 底部两个蓝色链接，中间一条细分隔线 */
+.login-links {
+  margin-top: auto;
+  padding-top: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.login-links-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--divider_standard);
+}
+
+/* ---------- 视图 2：左账密 + 右扫码 ---------- */
+
+.login-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* 左栏 372px，右栏吃掉剩下的 268px；右栏底色比左栏更深 */
+.login-pane {
+  flex: none;
+  width: 372px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 50px 20px;
+  overflow-y: auto;
+  background: var(--login-bg);
+}
+
+.login-pane-qr {
+  flex: 1;
+  width: auto;
+  padding: 4px 20px 20px;
+  background: var(--login-side);
+}
+
+.login-logo {
+  margin: 4px 0 22px;
+  font-size: 34px;
+  line-height: 40px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--brand_standard);
+}
+
+/* 账密登录 / 手机号登录：选中是主文字色加粗，未选是灰色 */
+.login-tabs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.login-tab {
+  padding: 2px 0;
+  font-size: var(--font_size_4);
+  line-height: var(--line_height_4);
+  color: var(--text_tertiary);
+  transition: color 0.15s ease;
+}
+
+.login-tab:hover {
+  color: var(--text_secondary);
+}
+
+.login-tab.active {
+  color: var(--text_primary);
+  font-weight: var(--font-bold);
+  cursor: default;
+}
+
+.login-tabs-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--divider_standard);
+}
+
+/* 右栏品牌图形：矢量企鹅，尺寸由 SVG 自身决定 */
+.login-penguin {
+  display: block;
+  flex: none;
+  margin: 4px 0 18px;
+}
+
+/* 二维码是直接贴在底色上的点阵，没有边框也没有圆角；
+   浅色下用品牌蓝，深色下用浅蓝，所以底色必须留透明 */
+.qr-box {
+  position: relative;
+  width: 160px;
+  height: 160px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: transparent;
+}
+
+.qr-box img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.qr-mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px;
+  font-size: var(--font_size_2);
+  line-height: var(--line_height_2);
+  color: var(--text_secondary);
+  text-align: center;
+  background: var(--login-side);
+}
+
+.qr-mask.expired {
+  color: var(--text_primary);
+}
+
+.qr-mask-title {
+  font-size: var(--font_size_3);
+  line-height: var(--line_height_3);
+  font-weight: 500;
+}
+
+.qr-refresh {
+  padding: 4px 10px;
+  border-radius: var(--border-radius-s);
+  font-size: var(--font_size_3);
+  color: var(--brand_text);
+  transition: background 0.15s ease;
+}
+
+.qr-refresh:hover:not(:disabled) {
+  background: var(--overlay_hover);
+}
+
+.qr-refresh:disabled {
+  color: var(--text_tertiary);
+  cursor: not-allowed;
+}
+
+.login-qr-tip {
+  margin: 16px 0 0;
+  max-width: 210px;
+  font-size: var(--font_size_2);
+  line-height: 18px;
+  color: var(--text_secondary);
+  text-align: center;
+}
+
+.login-qr-left {
+  margin: 6px 0 0;
+  font-size: var(--font_size_2);
+  line-height: var(--line_height_2);
+  color: var(--text_tertiary);
+}
+
+/* 表单宽 272px，输入框和登录按钮都是 272×40、10px 圆角 */
+.login-form {
+  width: 272px;
+  display: flex;
+  flex-direction: column;
+}
+
+.login-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: var(--login-field);
+  transition: border-color 0.15s ease;
+}
+
+.login-field:focus-within {
+  border-color: var(--brand_standard);
+}
+
+/* 账号框左边的头像、密码框左边的锁图标 */
+.login-field-avatar {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: var(--font_size_2);
+  color: var(--on_brand_primary);
+  background: var(--brand_standard);
+}
+
+.login-field-lock {
+  flex: none;
+  width: 24px;
+  display: grid;
+  place-items: center;
+  font-size: var(--font_size_2);
+  color: var(--icon_secondary);
+}
+
+.login-field-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  font-size: var(--font_size_3);
+  color: var(--text_primary);
+}
+
+.login-field-input::placeholder {
+  color: var(--text_tertiary);
+}
+
+/* 账号框右侧的下拉箭头，点开是历史账号列表 */
+.login-field-drop {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  font-size: var(--font_size_2);
+  color: var(--icon_secondary);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.login-field-drop:hover {
+  background: var(--overlay_hover);
+  color: var(--text_primary);
+}
+
+/* 密码框右侧的「找回密码」 */
+.login-find {
+  flex: none;
+  font-size: var(--font_size_2);
+  line-height: var(--line_height_2);
+  color: var(--text_link);
+  white-space: nowrap;
+}
+
+.login-find:hover {
+  text-decoration: underline;
+}
+
+/* 历史账号下拉：浮在输入框下方 */
+.login-picker {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 5;
+  padding: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+  border-radius: var(--border-radius);
+  border: 1px solid var(--border_standard);
+  background: var(--bg_top_light);
+  box-shadow: var(--shadow_flyout);
+}
+
+.login-picker-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--border-radius-s);
+  text-align: left;
+  color: var(--text_primary);
+  transition: background 0.15s ease;
+}
+
+.login-picker-item:hover {
+  background: var(--overlay_hover);
+}
+
+.login-picker-avatar {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: var(--font_size_1);
+  color: var(--on_brand_primary);
+  background: var(--brand_standard);
+}
+
+.login-picker-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font_size_3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.login-picker-uin {
+  flex: none;
+  font-size: var(--font_size_2);
+  color: var(--text_tertiary);
+}
+
+/* QQ 的主按钮 = q-button--primary：272×40、10px 圆角，
+   hover / active 走品牌色的混色令牌 */
+.login-submit {
+  width: 272px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--brand_standard);
+  color: var(--on_brand_primary);
+  font-size: var(--font_size_4);
+  line-height: var(--line_height_4);
+  font-weight: var(--font-bold);
+  transition: background 0.15s ease;
+}
+
+.login-submit:hover:not(:disabled) {
+  background: var(--brand_hover);
+}
+
+.login-submit:active:not(:disabled) {
+  background: var(--brand_active);
+}
+
+.login-submit:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.login-status {
+  margin: 10px 0 0;
+  min-height: 16px;
+  font-size: var(--font_size_2);
+  line-height: var(--line_height_2);
+  color: var(--text_secondary);
+  text-align: center;
+  transition: color 0.15s ease;
+}
+
+.login-status.danger {
+  color: var(--feedback_error);
+}
+
+.login-row {
+  display: flex;
+  align-items: center;
+  margin: 0 0 16px;
+  font-size: var(--font_size_2);
+}
+
+.login-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font_size_2);
+  line-height: var(--line_height_2);
+  color: var(--text_secondary);
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.login-check:hover {
+  color: var(--text_primary);
+}
+
+.login-check.disabled {
+  color: var(--text_tertiary);
+  cursor: not-allowed;
+}
+
+.login-check.disabled:hover {
+  color: var(--text_tertiary);
+}
+
+/* QQ 的「自动登录」是圆形勾选：14px、选中填品牌蓝并带白色对勾 */
+.login-check input {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--icon_secondary);
+  background: transparent;
+  cursor: inherit;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.login-check input:checked {
+  border-color: var(--brand_standard);
+  background-color: var(--brand_standard);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1 6.5 4.2 9.5 11 2.5' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 9px 9px;
+}
+
+.login-check input:disabled {
+  cursor: not-allowed;
+}
+
+.login-link {
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-size: var(--font_size_2);
+  line-height: var(--line_height_2);
+  color: var(--text_link);
+  transition: color 0.15s ease;
+}
+
+.login-link:hover {
+  color: var(--brand_hover);
+}
+
+/* ---------- 主界面骨架 ---------- */
+
+.shell {
+  display: flex;
+  height: 100%;
+  background: var(--bg_white);
+}
+
+/* 左侧竖栏：72px 宽 = 40px 图标 + 左右各 16px 内边距 */
+.rail {
+  width: var(--nav-bar-width);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 16px 0 12px;
+  background: var(--bg_nav);
+}
+
+.rail-user {
+  position: relative;
+  flex: none;
+  margin-bottom: 12px;
+}
+
+/* 三条杠按钮的定位上下文：菜单相对它向上弹，向右盖到会话列表上 */
+.rail-menu-wrap {
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+
+.rail-avatar {
+  width: var(--avatar_size_3);
+  height: var(--avatar_size_3);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: var(--font_size_3);
+  font-weight: 600;
+  color: var(--on_brand_primary);
+  background: var(--brand_standard);
+  cursor: pointer;
+  flex: none;
+}
+
+/* 点头像弹出的小菜单：只有一项「退出登录」 */
+/* 三条杠弹出来的菜单：QQNT 同款结构——顶上一排小应用，中间功能项，
+   底下更多账号（右侧再出一层子菜单）与退出账号。 */
+/* 从三条杠右侧弹出：底边与按钮底对齐，整块向上展开 */
+.rail-menu {
+  position: absolute;
+  left: calc(100% + 8px);
+  bottom: 0;
+  z-index: 20;
+  width: 220px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--bg_white);
+  box-shadow: var(--shadow_flyout);
+}
+
+/* 收藏、文件这一排：图标在上文字在下，QQ 里两项各占一半、中间留缝 */
+.rail-menu-apps {
+  display: flex;
+  gap: 6px;
+  padding: 0 6px;
+}
+
+.rail-menu-app {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 0 8px;
+  border-radius: 8px;
+  font-size: var(--font_size_2);
+  color: var(--text_primary);
+  transition: background 0.15s ease;
+}
+
+.rail-menu-app:hover {
+  background: var(--overlay_hover);
+}
+
+.rail-menu-app .rail-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.rail-menu-sep {
+  height: 1px;
+  margin: 6px 8px;
+  background: var(--divider_standard);
+}
+
+.rail-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: var(--font_size_3);
+  text-align: left;
+  white-space: nowrap;
+  color: var(--text_primary);
+  transition: background 0.15s ease;
+}
+
+.rail-menu-item .rail-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.rail-menu-item:hover:not(:disabled) {
+  background: var(--overlay_hover);
+}
+
+.rail-menu-item:disabled {
+  color: var(--text_tertiary);
+  cursor: default;
+}
+
+/* 更多账号：整行当 hover 区，子菜单贴着右侧展开 */
+.rail-menu-more {
+  position: relative;
+}
+
+.rail-menu-arrow {
+  width: 14px;
+  height: 14px;
+  margin-left: auto;
+}
+
+.rail-submenu {
+  position: absolute;
+  left: calc(100% - 2px);
+  top: -6px;
+  z-index: 21;
+  width: 200px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--bg_white);
+  box-shadow: var(--shadow_flyout);
+}
+
+/* 子菜单里的账号行：一行「头像 + QQ 号」，头像尺寸必须压过 .avatar-img 的 100% */
+.rail-menu-item .rail-sub-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  flex: none;
+}
+
+/* 带头像的行让头像决定行高，和 QQ 一样紧凑 */
+.rail-submenu .rail-menu-item {
+  padding: 6px 10px;
+}
+
+/* 导航按钮：40×40、8px 圆角，选中态图标变品牌蓝 */
+.rail-btn {
+  position: relative;
+  width: var(--avatar_size_3);
+  height: var(--avatar_size_3);
+  border-radius: var(--border-radius);
+  display: grid;
+  place-items: center;
+  color: var(--icon_primary);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.rail-btn:hover {
+  background: var(--overlay_hover);
+}
+
+.rail-btn.active {
+  background: var(--fill_standard_secondary);
+  color: var(--brand_standard);
+}
+
+.rail-btn .dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--badge_red);
+}
+
+.rail-spacer {
+  flex: 1;
+}
+
+.rail-icon {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+
+/* ---------- 会话列表 ---------- */
+
+/* 宽度 250px 取自 --default-width-aside，背景是 QQ 的 bg_bottom_standard */
+.sidebar {
+  width: var(--default-width-aside);
+  min-width: var(--min-width-aside);
+  max-width: var(--max-width-aside);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  /* 会话列表底色必须是纯白：qlogo 返回的是 JPEG，头像四周自带白色衬底，
+     底色一旦是浅灰（#f5f5f5），白底就会在头像外面浮出一圈白边。
+     QQ 客户端左栏也是纯白，靠同色把衬底吃掉，并不处理图片。 */
+  background: var(--bg_white);
+}
+
+.sidebar-head {
+  padding: 12px 12px 8px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+/* 搜索框：30px 高、8px 圆角、用 fill_standard_secondary 打底 */
+.search {
+  flex: 1;
+  height: var(--button-height);
+  padding: 0 10px;
+  border-radius: var(--border-radius);
+  border: 1px solid transparent;
+  background: var(--fill_standard_secondary);
+  outline: none;
+  font-size: var(--font_size_2);
+  color: var(--text_primary);
+}
+
+.search::placeholder {
+  color: var(--text_tertiary);
+}
+
+.search:focus {
+  border-color: var(--brand_standard);
+  background: var(--bg_white);
+}
+
+.icon-btn {
+  width: var(--button-height);
+  height: var(--button-height);
+  border-radius: var(--border-radius);
+  display: grid;
+  place-items: center;
+  color: var(--icon_secondary);
+}
+
+.icon-btn:hover {
+  background: var(--overlay_hover);
+  color: var(--icon_primary);
+}
+
+.chat-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 0 12px;
+}
+
+/* 会话项实测：padding 16px，头像 40px + 8px 间距，标题 14/20，副标题 10px */
+.chat-row {
+  display: flex;
+  gap: 8px;
+  padding: 16px;
+  cursor: pointer;
+  align-items: center;
+  position: relative;
+  transition: background 0.12s ease;
+}
+
+.chat-row:hover {
+  background: var(--overlay_hover);
+}
+
+.chat-row:active {
+  background: var(--overlay_pressed);
+}
+
+.chat-row.active {
+  background: var(--overlay_active);
+}
+
+/* 置顶会话：QQ 用一层淡底区分，位置由后端排在列表最前 */
+.chat-row.pinned {
+  background: var(--bg_grey_standard);
+}
+
+.chat-row.pinned.active {
+  background: var(--overlay_active);
+}
+
+/* 会话右键菜单（置顶 / 取消置顶） */
+.ctx-menu {
+  position: fixed;
+  z-index: 40;
+  min-width: 120px;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--bg_white);
+  box-shadow: var(--shadow_flyout);
+}
+
+.ctx-item {
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: var(--font_size_3);
+  text-align: left;
+  color: var(--text_primary);
+}
+
+.ctx-item:hover {
+  background: var(--overlay_hover);
+}
+
+/* 往上翻页时列表顶部的提示 */
+.messages-more {
+  padding: 8px 0 12px;
+  text-align: center;
+  font-size: var(--font_size_2);
+  color: var(--text_secondary);
+}
+
+.avatar {
+  width: var(--avatar_size_3);
+  height: var(--avatar_size_3);
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: var(--font_size_3);
+  font-weight: 500;
+  color: #ffffff;
+  /* 容器不留底色：群头像走 qlogo 的「原图」档，PNG 自带 alpha，
+     圆角外是透明的，直接透出列表背景；个人头像满幅，也不受影响。
+     取不到图时才由内联 style 铺色块兜底。 */
+  background: transparent;
+  overflow: hidden;
+  /* 骨架层要贴着容器定位 */
+  position: relative;
+}
+
+/* 头像图还没到：先铺一层跟列表骨架同款的流光，别留一块空位或者白块。
+   原图（qlogo 的 /0 档）平均一百多 KB，列表滚起来时这张占位能顶一阵 */
+.avatar.loading::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    var(--fill_standard_secondary) 25%,
+    var(--overlay_hover) 37%,
+    var(--fill_standard_secondary) 63%
+  );
+  background-size: 400% 100%;
+  animation: skel-shimmer 1.4s ease infinite;
+}
+
+/* QQ 的群头像是圆角方形，不是正圆 */
+.avatar.group {
+  border-radius: var(--border-radius-l);
+}
+
+/* 真头像图：按 QQ 号拼 qlogo 取回来的图，铺满容器，圆角跟着容器走 */
+.avatar-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  /* 默认可见：这条规则是给左上角自己的头像、账号切换菜单里那些
+     直接用 .avatar-img 的地方用的，它们没有 Avatar 组件的 ready 状态，
+     一律压成透明就会整张不显示 */
+  opacity: 1;
+  transition: opacity 0.18s ease;
+}
+
+/* 只有包在 .avatar.loading 里（骨架期）才先隐着，等 onLoad 打上 ready 再淡入 */
+.avatar.loading .avatar-img {
+  opacity: 0;
+}
+
+.avatar-img.ready {
+  opacity: 1;
+}
+
+.chat-main {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.chat-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chat-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font_size_3);
+  line-height: var(--line_height_3);
+  font-weight: 400;
+  color: var(--text_primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-time {
+  flex: none;
+  font-size: var(--font_size_1);
+  line-height: var(--line_height_1);
+  color: var(--on_bg_text);
+}
+
+.chat-preview {
+  flex: 1;
+  min-width: 0;
+  margin-top: 2px;
+  font-size: var(--font_size_2);
+  line-height: var(--line_height_2);
+  color: var(--on_bg_text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 未读红点用 QQ 的 badge_red */
+.badge {
+  flex: none;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--badge_red);
+  color: #ffffff;
+  font-size: var(--font_size_1);
+  line-height: 16px;
+  text-align: center;
+}
+
+/* 免打扰 / 群助手：灰底徽章，照样报数，只是不亮红 */
+.badge.muted {
+  background: var(--text_tertiary);
+}
+
+/* 「群助手」在客户端里就是会话列表里的一条普通会话：橙黄色气泡图标头像，
+   按收纳群最新一条的时间排在列表中间；点它进入二级列表，不是底部固定条 */
+.assistant-avatar {
+  width: var(--avatar_size_3);
+  height: var(--avatar_size_3);
+  flex: none;
+  /* 圆角方块和气泡都画在 svg 里，这里只管尺寸 */
+  display: block;
+}
+
+/* 二级列表顶部：返回 + 标题，样式贴近客户端的 < 返回 / 群助手 */
+.assistant-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border_standard);
+}
+
+.assistant-back {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: none;
+  background: none;
+  color: var(--text_primary);
+  font-size: var(--font_size_2);
+  cursor: pointer;
+}
+
+.assistant-back:hover {
+  color: var(--text_secondary);
+}
+
+.assistant-chevron {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.assistant-title {
+  margin-left: auto;
+  color: var(--text_secondary);
+  font-size: var(--font_size_2);
+}
+
+.empty-hint {
+  padding: 40px 16px;
+  text-align: center;
+  font-size: var(--font_size_2);
+  line-height: var(--line_height_2);
+  color: var(--text_tertiary);
+}
+
+/* ---------- 聊天区 ---------- */
+
+.chat-pane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg_white);
+}
+
+/* 会话标题栏 56px，底部一条 divider_standard 细线 */
+.chat-head {
+  height: 56px;
+  flex: none;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--divider_standard);
+}
+
+.chat-head-title {
+  font-size: var(--font_size_4);
+  line-height: var(--line_height_4);
+  font-weight: 500;
+  color: var(--text_primary);
+}
+
+.chat-head-sub {
+  font-size: var(--font_size_2);
+  line-height: var(--line_height_2);
+  color: var(--text_secondary);
+}
+
+.chat-head-spacer {
+  flex: 1;
+}
+
+.messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 16px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.msg {
+  display: flex;
+  gap: 8px;
+  padding: 4px 0;
+  max-width: 100%;
+}
+
+.msg.self {
+  flex-direction: row-reverse;
+}
+
+.msg-body {
+  max-width: min(62%, 560px);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.msg.self .msg-body {
+  align-items: flex-end;
+}
+
+.msg-name {
+  font-size: var(--font_size_1);
+  line-height: var(--line_height_1);
+  color: var(--text_tertiary);
+  padding: 0 2px;
+}
+
+/* 气泡：12px 全圆角，对方用 bubble_guest，自己用 bubble_host */
+.bubble {
+  padding: 8px 12px;
+  border-radius: var(--border-radius-l);
+  background: var(--bubble_guest);
+  color: var(--bubble_guest_text);
+  font-size: var(--font_size_3);
+  line-height: var(--line_height_3);
+  word-break: break-word;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.msg.self .bubble {
+  background: var(--bubble_host);
+  color: var(--on_bubble_host_text);
+}
+
+.bubble img {
+  max-width: 220px;
+  border-radius: var(--border-radius);
+  display: block;
+}
+
+.bubble .tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--fill_standard_secondary);
+  font-size: var(--font_size_2);
+  line-height: var(--line_height_2);
+  color: var(--text_secondary);
+}
+
+.msg.self .bubble .tag {
+  background: rgba(0, 0, 0, 0.08);
+  color: var(--text_secondary);
+}
+
+/* 灰条提示（入群、撤回、拍一拍）用 tertiary 文字、无底色 */
+.notice {
+  align-self: center;
+  margin: 6px 0;
+  padding: 2px 12px;
+  font-size: var(--font_size_2);
+  line-height: var(--line_height_2);
+  color: var(--text_tertiary);
+}
+
+.time-divider {
+  align-self: center;
+  margin: 8px 0;
+  font-size: var(--font_size_1);
+  line-height: var(--line_height_1);
+  color: var(--text_tertiary);
+}
+
+/* ---------- 输入区 ---------- */
+
+.composer {
+  flex: none;
+  border-top: 1px solid var(--divider_standard);
+  padding: 8px 16px 12px;
+}
+
+.composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--icon_secondary);
+  padding-bottom: 4px;
+  min-height: 18px;
+}
+
+.composer-input {
+  width: 100%;
+  min-height: 72px;
+  max-height: 200px;
+  resize: none;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: var(--font_size_3);
+  line-height: var(--line_height_3);
+  color: var(--text_primary);
+  padding: 2px 0;
+}
+
+.composer-input::placeholder {
+  color: var(--text_tertiary);
+}
+
+.composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.hint {
+  flex: 1;
+  font-size: var(--font_size_1);
+  line-height: var(--line_height_1);
+  color: var(--text_tertiary);
+}
+
+.send-btn {
+  height: var(--button-height);
+  padding: 0 20px;
+  border-radius: var(--border-radius);
+  background: var(--brand_standard);
+  color: var(--on_brand_primary);
+  font-size: var(--font_size_3);
+  transition: filter 0.15s ease;
+}
+
+.send-btn:hover:not(:disabled) {
+  filter: brightness(0.92);
+}
+
+.send-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.placeholder {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  color: var(--text_tertiary);
+  font-size: var(--font_size_3);
+}
+
+/* QQ 的滚动条很细，且只在需要时露出来 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: var(--fill_standard_secondary);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--overlay_pressed);
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---------- 骨架屏 ---------- */
+
+/* 接口没回来时先占位：形状照着真实内容摆，数据一到换成真内容不跳位置。
+   用一层横向流动的浅灰，不用刺眼的白块 */
+.skel {
+  display: block;
+  border-radius: 4px;
+  background: linear-gradient(
+    90deg,
+    var(--fill_standard_secondary) 25%,
+    var(--overlay_hover) 37%,
+    var(--fill_standard_secondary) 63%
+  );
+  background-size: 400% 100%;
+  animation: skel-shimmer 1.4s ease infinite;
+}
+
+/* 骨架只是占位，不接鼠标事件：悬停高亮和点击都留给真内容 */
+.skeleton {
+  pointer-events: none;
+}
+
+.skel-avatar {
+  width: var(--avatar_size_3);
+  height: var(--avatar_size_3);
+  flex: none;
+  border-radius: var(--border-radius-l);
+}
+
+.skel-name {
+  width: 42%;
+  height: 14px;
+}
+
+.skel-time {
+  width: 34px;
+  height: 12px;
+  margin-left: auto;
+}
+
+.skel-preview {
+  width: 68%;
+  height: 12px;
+}
+
+.skel-uid {
+  width: 30%;
+  height: 12px;
+}
+
+.skel-bubble {
+  height: 34px;
+  max-width: 100%;
+  border-radius: var(--border-radius);
+}
+
+/* 登录二维码还没拿到时，先占一块和二维码同样大的地方，面板不跳 */
+.qr-skeleton {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--border-radius);
+}
+
+@keyframes skel-shimmer {
+  from {
+    background-position: 100% 50%;
+  }
+  to {
+    background-position: 0 50%;
+  }
+}
+
+/* ---------------- 口令门禁 ---------------- */
+
+/* 没口令或口令不对时挡在这里：验证通过才进 QQ 登录页 / 主界面 */
+.gate {
+  height: 100vh;
+  display: grid;
+  place-items: center;
+  background: var(--bg_bottom_standard);
+}
+
+.gate-card {
+  width: 320px;
+  padding: 36px 28px 24px;
+  border-radius: var(--border-radius-l);
+  background: var(--bg_white);
+  box-shadow: 0 8px 32px #00000014;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.gate-logo {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(180deg, #ffb02e, #f5900c);
+  color: #ffffff;
+  font-size: 26px;
+  font-weight: 600;
+}
+
+.gate-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text_primary);
+}
+
+.gate-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text_secondary);
+}
+
+.gate-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--border_standard);
+  border-radius: var(--border-radius);
+  background: var(--bg_white);
+  color: var(--text_primary);
+  font-size: 14px;
+  outline: none;
+}
+
+.gate-input:focus {
+  border-color: var(--brand_standard);
+}
+
+.gate-error {
+  font-size: 12px;
+  color: #e5484d;
+}
+
+.gate-submit {
+  width: 100%;
+  height: 38px;
+  border: none;
+  border-radius: var(--border-radius);
+  background: var(--brand_standard);
+  color: #ffffff;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.gate-submit:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.gate-foot {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text_tertiary);
+}

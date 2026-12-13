@@ -1,0 +1,61 @@
+# 统一校验：push main 与所有 PR 都跑一遍（格式、静态检查、编译、前端构建）
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      # 前端：npm ci + vite build，验证 dist 可产出（rust-embed 编译期需要）
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - name: 前端构建
+        id: build
+        working-directory: webui
+        run: |
+          npm ci
+          npm run build
+
+      # Rust：格式、静态检查、编译；--locked 保证 Cargo.lock 与清单同步
+      - name: 安装 Rust 工具链
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - name: 格式检查
+        id: fmt
+        run: cargo fmt --all --check
+      - name: 静态检查
+        id: clippy
+        run: cargo clippy --workspace --all-targets
+      - name: 编译检查
+        id: check
+        run: cargo check --workspace --all-targets --locked
+
+      - name: summary
+        if: always()
+        run: |
+          fmt() { case "$1" in success) echo 通过 ;; failure) echo 失败 ;; skipped) echo 跳过 ;; *) echo "$1" ;; esac; }
+          {
+            echo '## 校验结果'
+            echo ''
+            echo '| 步骤 | 结果 |'
+            echo '| ---- | ---- |'
+            echo "| 前端构建 | $(fmt '${{ steps.build.outcome }}') |"
+            echo "| 格式检查 | $(fmt '${{ steps.fmt.outcome }}') |"
+            echo "| 静态检查 | $(fmt '${{ steps.clippy.outcome }}') |"
+            echo "| 编译检查 | $(fmt '${{ steps.check.outcome }}') |"
+          } >> "$GITHUB_STEP_SUMMARY"

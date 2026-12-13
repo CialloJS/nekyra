@@ -1,0 +1,16 @@
+/target
+**/*.rs.bk
+*.pdb
+config.toml
+data/
+# 前端依赖与构建产物不提交：dist 编译期会被 rust-embed 打进二进制，
+# 拉代码后要先 `npm run build` 再 `cargo build`
+webui/node_modules/
+webui/dist/
+
+# 本地调试产物：探针脚本、钩子转储、运行日志、截图与临时文件
+/.tmp/
+/cache/
+/.screenshots/
+*.log
+machine-info

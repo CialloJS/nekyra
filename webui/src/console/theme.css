@@ -1,0 +1,123 @@
+/* 控制台令牌：直接复用聊天界面的 QQNT 令牌，不自创配色。
+ * ---------------------------------------------------------------------------
+ * 聊天页（styles.css）已经定义了整套 --brand_standard / --bg_* / --text_* /
+ * --divider_* / --font_size_*，控制台只是把它们映射成 Tailwind 工具类，
+ * 保证两个界面是同一个产品。深色由 styles.css 的 prefers-color-scheme 负责，
+ * 这里不再单独维护一套暗色。
+ *
+ * 只引入 Tailwind 的 theme + utilities，跳过 preflight ——
+ * styles.css 自带 reset，多一份会把聊天界面重排。
+ * 这里只有令牌映射，没有任何手写规则：控制台的全部样式都是工具类。
+ */
+
+@layer theme, base, components, utilities;
+
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+
+/* 只扫 src 下的源码。
+ * 不限定的话 Tailwind 会连 dist 里的旧产物一起扫，把早就不用的类名
+ * （甚至是临时预览稿里的）也编进产物。 */
+@source '../**/*.tsx';
+@source '../**/*.ts';
+
+/* ---------------- 语义令牌 → 工具类 ---------------- */
+
+@theme inline {
+  /* 表面：0 是页面底（灰），1 是卡片（白），2/3 是交互态填充 */
+  --color-surface-0: var(--bg_grey_standard);
+  --color-surface-1: var(--bg_white);
+  --color-surface-2: var(--overlay_hover);
+  --color-surface-3: var(--overlay_pressed);
+  --color-rail: var(--bg_nav);
+
+  /* 描边与分割 */
+  --color-line: var(--divider_standard);
+  --color-line-strong: var(--border_standard);
+
+  /* 文字 */
+  --color-ink-1: var(--text_primary);
+  --color-ink-2: var(--text_secondary);
+  --color-ink-3: var(--text_tertiary);
+
+  /* 品牌蓝：唯一强调色 */
+  --color-brand: var(--brand_standard);
+  --color-brand-soft: var(--brand_light);
+  --color-brand-hover: var(--brand_hover);
+
+  /* 语义色 */
+  --color-run: var(--feedback_success);
+  --color-warn: var(--feedback_warning);
+  --color-err: var(--feedback_error);
+
+  /* 字体 */
+  --font-sans:
+    'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Code', 'Consolas', 'Courier New', monospace;
+
+  /* 字号：和聊天页逐档对齐，不做放大。
+     正文 14px 对应会话行的标题，标题 16px 对应 .chat-head-title，
+     副标题 12px 对应 .chat-row 的预览行 —— 两个界面切换时字号不跳。 */
+  --text-micro: var(--font_size_1);
+  --text-micro--line-height: var(--line_height_1);
+  --text-meta: var(--font_size_2);
+  --text-meta--line-height: var(--line_height_2);
+  --text-body: var(--font_size_3);
+  --text-body--line-height: var(--line_height_3);
+  --text-title: var(--font_size_4);
+  --text-title--line-height: var(--line_height_4);
+  /* 大号数字：QQ 阶梯的顶格 18px，只用在账号名与计数块 */
+  --text-display: var(--font_size_5);
+  --text-display--line-height: var(--line_height_5);
+  /* 主读数：24px，全控制台只有仪表中心与主视觉昵称这一档 */
+  --text-hero: var(--font_size_6);
+  --text-hero--line-height: var(--line_height_6);
+
+  /* 圆角：对齐 QQ 的 --border-radius-s / --border-radius / --border-radius-l，
+     pill 用于胶囊（开关轨道、状态徽章） */
+  --radius-ctl: var(--border-radius-s);
+  --radius-box: var(--border-radius);
+  --radius-card: var(--border-radius-l);
+  --radius-pill: 9999px;
+
+  /* 尺寸：直接借用聊天页的栏宽与标题栏高度 ——
+     侧栏 250px 就是会话列表的 --default-width-aside，
+     顶栏 56px 就是 .chat-head 的高度。切页时栏宽不会变。 */
+  --spacing-rail: var(--default-width-aside);
+  --spacing-topbar: 56px;
+
+  /* 阴影：只用 QQ 自己的两档 */
+  --shadow-card: var(--shadow_card_rest);
+  --shadow-pop: var(--shadow_flyout);
+  /* 卡片不用外阴影：贴一层「顶部内高光」就够。
+     取 divider 令牌是因为它浅色下是 4% 黑、暗色下自动变 4% 白——
+     浅色时是一条极淡顶线，暗色时才是真正的内高光，一套值两种成立。 */
+  --shadow-inset: inset 0 1px 0 var(--divider_standard);
+  /* 凹槽：读数区「嵌进面板」的那层阴影。
+     overlay_pressed 浅色下是压深、暗色下是提亮，两种都读作「凹」。 */
+  --shadow-well: inset 0 1px 2px var(--overlay_pressed);
+  /* 全站唯一的动效签名：数字换值时淡入。别处不动。 */
+  --animate-fade-in: fade-in 120ms ease-out;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 底线不是加分项：系统要求减少动效时，动画一律压到几乎为零。
+   这是控制台里唯一一处手写 CSS，为它值得破一次例。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+

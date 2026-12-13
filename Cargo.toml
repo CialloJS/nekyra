@@ -1,0 +1,67 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[package]
+name = "nekyra"
+# 版本在这里以字面量维护（release-please 的 rust 类型只认 [package] 的字面量），
+# 各成员 crate 用下面的 workspace.package 继承，属于内部版本，不影响发行
+version = "1.0.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "nekyra"
+path = "src/index.rs"
+
+[dependencies]
+nekyra-config = { workspace = true }
+nekyra-core = { workspace = true }
+nekyra-onebot = { workspace = true }
+nekyra-qqnt = { workspace = true }
+nekyra-server = { workspace = true }
+nekyra-webui = { workspace = true }
+qr2term = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+rust-version = "1.85"
+
+[workspace.dependencies]
+nekyra-core = { path = "crates/core" }
+nekyra-config = { path = "crates/config" }
+nekyra-qqnt = { path = "crates/qqnt" }
+nekyra-onebot = { path = "crates/onebot" }
+nekyra-server = { path = "crates/server" }
+nekyra-webui = { path = "crates/webui" }
+
+async-trait = "0.1"
+axum = { version = "0.8", features = ["ws"] }
+futures-util = "0.3"
+qr2term = "0.3"
+# HTTP 上报（OneBot 作为 HTTP 客户端推事件）用的轻量客户端：只要 rustls，
+# 不拉 OpenSSL，免得 Windows 上还得配证书环境。
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# 主机资源（CPU / 内存 / 磁盘）：控制台总览要显示，自己对着系统接口拼太碎。
+# 只要 system + disk 两块，别的特性（网络、进程列表、用户）都关掉。
+sysinfo = { version = "0.36", default-features = false, features = ["system", "disk"] }
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.28"
+toml = "0.9"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

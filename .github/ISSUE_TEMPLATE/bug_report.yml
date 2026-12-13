@@ -1,0 +1,131 @@
+name: Bug 报告
+description: 报告可复现的程序缺陷；使用咨询请前往 Discussions
+title: 'Bug: '
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## 提交前请先花一分钟确认
+        Issue 用于跟踪**可复现、可定位的程序缺陷**。配置咨询、客户端版本不兼容等问题，请先查阅 [README](https://github.com/CialloJS/nekyra#readme) 并前往 [Discussions](https://github.com/CialloJS/nekyra/discussions) 交流。
+        > [!IMPORTANT]
+        > 请把"发生了什么、如何复现、完整日志、运行环境"一次写清。仅填写"如题""如图""报错了"，或使用 `*`、`test` 等内容占位，会被自动标记为 `needs-info`。
+        > [!CAUTION]
+        > 日志、截图和配置必须先脱敏。请勿提交 Token、账号凭证或其他隐私信息。
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: 提交前确认
+      description: 以下项目全部完成后再提交；勾选不代表可以省略下方证据。
+      options:
+        - label: '我已查阅 README，并确认这不是文档已有答案的配置或使用问题 <!-- nekyra-issue-form: bug-v2 -->'
+          required: true
+        - label: 我已搜索现有 Issues 和 Discussions，确认没有相同问题
+          required: true
+        - label: 我已更新到当前最新版本，并在更新后重新复现
+          required: true
+        - label: 我确认下方日志、截图和配置均已移除敏感信息（Token、凭证）
+          required: true
+        - label: 我理解信息不足的 Issue 会被标记，超过 7 天仍未补充可能被自动关闭
+          required: true
+  - type: dropdown
+    id: problem-type
+    attributes:
+      label: 问题类型
+      description: 选择最接近的类型，便于快速分流。
+      options:
+        - 客户端接管与启动（拉起 / 注入 / 桥连接）
+        - 登录与账号（扫码 / 自动登录 / 退出登录）
+        - 消息收发（文本 / 图片 / 表情 / 回复 / 撤回）
+        - 合并转发
+        - 消息与历史获取
+        - 群管理（禁言 / 名片 / 成员）
+        - OneBot 端点与事件上报
+        - 网页控制台
+        - 构建或编译
+        - 其他或暂不确定
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 涉及平台
+      description: 选择问题直接涉及的平台。
+      options:
+        - Windows
+        - Linux
+        - 通用或不确定
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 说明问题出现的位置、触发条件、首次出现时间和影响；不要只重复标题或只贴截图。
+      placeholder: |
+        例如：登录后消息事件上报正常，但 send_group_msg 一直超时，启动阶段无异常。
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      description: 提供最小、完整、可重复的步骤；涉及 OneBot 调用请给出 action 与参数。
+      placeholder: |
+        1. 启动 nekyra，配置 …
+        2. 调用 send_group_msg（参数如下，已脱敏）……
+        3. 观察到 ……
+    validations:
+      required: true
+  - type: textarea
+    id: actual-result
+    attributes:
+      label: 实际结果与完整日志
+      description: 粘贴错误发生前后的完整文本日志（含 nekyra 日志与客户端行为），或上传能说明问题的截图/日志文件。请勿只提供被裁掉上下文的报错截图。
+      placeholder: |
+        请粘贴日志或拖入截图/日志文件，并标出问题发生的时间点。没有异常堆栈时，也请写明实际发生了什么。
+    validations:
+      required: true
+  - type: textarea
+    id: expected-result
+    attributes:
+      label: 预期行为
+      description: 说明你认为正确的行为是什么。
+      placeholder: 例如：send_group_msg 应正常送达并返回消息 id，而不是超时报错。
+    validations:
+      required: true
+  - type: textarea
+    id: related-config
+    attributes:
+      label: 相关配置与调用代码
+      description: 仅粘贴与问题有关的脱敏配置（config.toml）或 OneBot 调用。若确认与配置无关，请写明判断依据，不要填写 `无` 或 `*`。
+      placeholder: |
+        例如：
+        - config.toml 的 [onebot] 段（Token 已脱敏）
+        - 调用 get_group_msg_history，参数 …
+        - 与配置无关：登录阶段即失败，未走到消息发送
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 运行环境
+      description: 请完整填写实际版本，不要写"最新版"或"默认"。
+      value: |
+        - Nekyra 版本：
+        - QQNT 客户端版本：
+        - 操作系统：
+        - 获取方式（Releases / 自行构建）：
+    validations:
+      required: true
+  - type: dropdown
+    id: reproducibility
+    attributes:
+      label: 复现频率
+      options:
+        - 必现（每次都能复现）
+        - 高频（多数情况下可复现）
+        - 偶发（已复现多次但不稳定）
+        - 仅出现一次
+    validations:
+      required: true
