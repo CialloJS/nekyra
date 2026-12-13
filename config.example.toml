@@ -1,8 +1,9 @@
-# Nekyra 配置示例：复制为 config.toml 后修改
+# Nekyra 配置。首次运行时会按这份模板自动生成 config.toml，不需要手动复制。
+# 下面每一项都有默认值，改动后重启生效。
 
 [qqnt]
 # QQNT 主程序路径；留空则自动探测常见安装位置
-exe = "C:/Program Files/Tencent/QQNT/QQ.exe"
+exe = ""
 # 客户端 app 目录（含 application.asar）；留空则按 exe 推断最新版本
 app_dir = ""
 # 私有模块代理 DLL 路径；留空则取本程序同目录的 nekyra_proton.dll
@@ -11,10 +12,15 @@ proxy_dll = ""
 channel_port = 9228
 args = []
 ready_timeout_ms = 20000
+# 启动时是否用已存账号自动登录；false 则展示二维码等扫码
+auto_login = false
 # 是否隐藏客户端窗口。默认 false：不建独立桌面、也不封窗，窗口和托盘跟用户
 # 自己双击打开时一模一样。设成 true 才建一个独立桌面把窗口藏起来（仅 Windows），
 # 桌面建不起来再靠桥封窗兜底。
 silent = false
+# 客户端自己的数据目录。留空则落在 %APPDATA%\nekyra\qqnt，
+# 与你自己开着的 QQ 各用一份，互不干扰
+data_dir = ""
 
 [onebot]
 # 本账号在别的端发出的消息是否也当事件上报；默认不上报

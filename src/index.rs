@@ -15,9 +15,8 @@ use nekyra_server::App;
 
 #[tokio::main]
 async fn main() {
-    let path = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "config.toml".to_string());
+    // 配置文件位置与「网页上保存配置」用同一套规则；文件不存在会按内置模板生成
+    let path = nekyra_config::config_path();
     let config = match Config::load(&path) {
         Ok(config) => config,
         Err(err) => {

@@ -7,7 +7,7 @@ use nekyra_core::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct Config {
     #[serde(default)]
     pub qqnt: QqntConfig,
@@ -221,10 +221,53 @@ impl Default for LogConfig {
 impl Config {
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| Error::Config(format!("读取 {} 失败: {e}", path.display())))?;
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            // 没有配置文件不是错误：按内置模板落一份再读，开箱即用
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Self::bootstrap(path);
+            }
+            Err(err) => {
+                return Err(Error::Config(format!(
+                    "读取 {} 失败: {err}",
+                    path.display()
+                )));
+            }
+        };
         toml::from_str(&text)
             .map_err(|e| Error::Config(format!("解析 {} 失败: {e}", path.display())))
+    }
+
+    /// 首次运行：把内置模板写到 `path`，再用它当配置。
+    ///
+    /// 模板就是发布包里那份 `config.example.toml`，编译期嵌进来——注释齐全，
+    /// 用户拿到的是一个能读懂的文件，而不是一串没有解释的键值。
+    ///
+    /// 写不进去（只读介质、目录不存在）不拦启动：配置已经在内存里了，顶多是
+    /// 这次改动落不了盘。
+    fn bootstrap(path: &Path) -> Result<Self> {
+        let template = TEMPLATE;
+        match toml::from_str::<Self>(template) {
+            Ok(config) => {
+                if let Err(err) = write_atomic(path, template) {
+                    eprintln!("生成 {} 失败（照默认配置继续运行）: {err}", path.display());
+                } else {
+                    eprintln!(
+                        "没有找到配置文件，已按默认值生成 {}（改完重启生效）",
+                        path.display()
+                    );
+                }
+                Ok(config)
+            }
+            // 模板落后于结构（新字段还没补进示例）：退回代码里的默认值
+            Err(_) => {
+                let config = Self::default();
+                if let Err(err) = config.save(path) {
+                    eprintln!("生成 {} 失败（照默认配置继续运行）: {err}", path.display());
+                }
+                Ok(config)
+            }
+        }
     }
 
     /// 整份写回文件。
@@ -235,13 +278,20 @@ impl Config {
         let path = path.as_ref();
         let text = toml::to_string_pretty(self)
             .map_err(|e| Error::Config(format!("序列化配置失败: {e}")))?;
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, text)
-            .map_err(|e| Error::Config(format!("写入 {} 失败: {e}", tmp.display())))?;
-        std::fs::rename(&tmp, path)
-            .map_err(|e| Error::Config(format!("替换 {} 失败: {e}", path.display())))?;
-        Ok(())
+        write_atomic(path, &text)
+            .map_err(|e| Error::Config(format!("写入 {} 失败: {e}", path.display())))
     }
+}
+
+/// 首次运行生成配置用的模板：编译期把示例文件嵌进二进制，
+/// 发布包因此不必再靠「手动复制示例」这一步。
+const TEMPLATE: &str = include_str!("../../../config.example.toml");
+
+/// 原子写：先落 `.tmp` 再改名，任何时刻读到的都是完整文件。
+fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path)
 }
 
 /// 配置文件在哪：命令行第一个参数，缺省就是工作目录下的 `config.toml`。
@@ -298,4 +348,33 @@ fn default_post_format() -> String {
 
 fn default_level() -> String {
     "info".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 缺配置文件时自动生成带注释的模板() {
+        let dir = std::env::temp_dir().join(format!("nekyra-cfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+
+        // 文件不存在也要能起来：落一份模板，值取默认
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.onebot.http.port, 5700);
+        assert_eq!(config.webui.port, 5701);
+
+        // 生成的文件保留注释：用户拿到的是能读懂的配置，不是一串裸键值
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with('#'), "生成的文件应当带说明注释");
+        assert!(text.contains("channel_port"));
+
+        // 文件已存在时走正常解析，内容不该被改动
+        let again = Config::load(&path).unwrap();
+        assert_eq!(again.qqnt.channel_port, config.qqnt.channel_port);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

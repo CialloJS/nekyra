@@ -35,10 +35,10 @@ cargo build --release
 ## 运行
 
 ```bash
-cp config.example.toml config.toml
-# 编辑 config.toml：确认 qqnt.exe 指向你的 QQNT 主程序
 ./nekyra.exe            # 配置路径可选，默认读同目录的 config.toml
 ```
+
+首次运行若没有 `config.toml`，会按内置模板自动生成一份（带完整注释，`qqnt.exe` 留空则自动探测安装位置），不需要手动复制示例文件。
 
 首次启动会自动接管客户端并弹出扫码页；配置过自动登录的账号直接登录。默认端口：
 
