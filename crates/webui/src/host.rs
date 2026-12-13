@@ -63,7 +63,11 @@ fn disk_usage() -> (u64, u64) {
     let exe = std::env::current_exe().ok();
     let picked = exe
         .as_ref()
-        .and_then(|path| disks.iter().find(|disk| path.starts_with(disk.mount_point())))
+        .and_then(|path| {
+            disks
+                .iter()
+                .find(|disk| path.starts_with(disk.mount_point()))
+        })
         .or_else(|| disks.iter().next());
     match picked {
         Some(disk) => (disk.total_space(), disk.available_space()),

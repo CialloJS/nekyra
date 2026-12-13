@@ -343,7 +343,9 @@ fn client_new() -> Option<unsafe extern "system" fn(usize) -> usize> {
         return None;
     }
     let address = base + rva;
-    Some(unsafe { std::mem::transmute::<usize, unsafe extern "system" fn(usize) -> usize>(address) })
+    Some(unsafe {
+        std::mem::transmute::<usize, unsafe extern "system" fn(usize) -> usize>(address)
+    })
 }
 
 fn module_base() -> Option<usize> {
@@ -353,7 +355,12 @@ fn module_base() -> Option<usize> {
 }
 
 /// 装补丁：`rva` 为目标函数在 wrapper.node 里的偏移，`patch` 为可安全搬走的字节数。
-pub fn install(rva: usize, patch: usize, dump: Option<String>, alloc_rva: usize) -> Result<Json, String> {
+pub fn install(
+    rva: usize,
+    patch: usize,
+    dump: Option<String>,
+    alloc_rva: usize,
+) -> Result<Json, String> {
     if INSTALLED.load(Ordering::SeqCst) != 0 {
         return Ok(json!({ "installed": true, "again": true }));
     }
@@ -475,10 +482,7 @@ pub fn command(args: &Json) -> Result<Json, String> {
                 .and_then(Json::as_str)
                 .and_then(|text| usize::from_str_radix(text.trim_start_matches("0x"), 16).ok())
                 .unwrap_or(0);
-            let dump = args
-                .get("dump")
-                .and_then(Json::as_str)
-                .map(str::to_string);
+            let dump = args.get("dump").and_then(Json::as_str).map(str::to_string);
             install(rva, patch, dump, alloc)
         }
         "payload" => {

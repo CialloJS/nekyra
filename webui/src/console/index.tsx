@@ -119,7 +119,8 @@ export default function ConsolePage({ onBack }: { onBack: () => void }) {
               )}
             </div>
 
-            <nav className="flex-1 overflow-y-auto px-2 pb-2">
+            {/* 导航平铺五项，行高 44px：只把体量调大，不加分组、不加内容。 */}
+            <nav className="flex flex-1 flex-col gap-1 overflow-y-auto px-2 py-3">
               {TABS.map((item) => {
                 const Glyph = item.icon
                 const selected = tab === item.key
@@ -132,7 +133,7 @@ export default function ConsolePage({ onBack }: { onBack: () => void }) {
                     title={collapsed ? item.label : undefined}
                     aria-label={item.label}
                     className={cn(
-                      'mb-0.5 flex w-full items-center gap-2.5 rounded-box py-2 text-left',
+                      'flex h-11 w-full items-center gap-3 rounded-box text-left',
                       'transition-colors duration-100 outline-none',
                       'focus-visible:ring-2 focus-visible:ring-brand/30',
                       collapsed ? 'justify-center px-0' : 'px-2.5',
@@ -141,8 +142,8 @@ export default function ConsolePage({ onBack }: { onBack: () => void }) {
                         : 'text-ink-2 hover:bg-surface-2 hover:text-ink-1',
                     )}
                   >
-                    <Glyph size={16} strokeWidth={1.7} className="shrink-0" />
-                    {collapsed ? null : <span className="truncate text-body">{item.label}</span>}
+                    <Glyph size={18} strokeWidth={1.7} className="shrink-0" />
+                    {collapsed ? null : <span className="truncate text-title">{item.label}</span>}
                   </button>
                 )
               })}

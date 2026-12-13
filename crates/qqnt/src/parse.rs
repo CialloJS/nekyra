@@ -163,7 +163,9 @@ pub fn message(raw: &Value) -> Option<Message> {
         // 灰条不是谁说的话，整条记录就一句系统提示；这样历史里它也是一条，
         // 时间线的条数才和客户端对得上
         elements: match tip_of(raw) {
-            Some(tip) => vec![Element::Tip { text: tip_text(tip) }],
+            Some(tip) => vec![Element::Tip {
+                text: tip_text(tip),
+            }],
             None => elements(raw.get("elements")),
         },
         timestamp: int(raw.get("msgTime")).unwrap_or(0),
@@ -877,7 +879,6 @@ pub(crate) fn multimsg_nodes(data: &str) -> Option<Vec<ForwardNode>> {
             .collect(),
     )
 }
-
 
 /// 老载荷偶尔不带 `elementType`：按「哪个子元素在」反推一次。
 fn infer(item: &Value) -> i64 {

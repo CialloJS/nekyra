@@ -83,7 +83,8 @@
   /* 尺寸：直接借用聊天页的栏宽与标题栏高度 ——
      侧栏 250px 就是会话列表的 --default-width-aside，
      顶栏 56px 就是 .chat-head 的高度。切页时栏宽不会变。 */
-  --spacing-rail: var(--default-width-aside);
+  /* 控制台侧栏比 QQNT 的 250px 宽一档：导航加大后 264px 才有呼吸 */
+  --spacing-rail: 264px;
   --spacing-topbar: 56px;
 
   /* 阴影：只用 QQ 自己的两档 */

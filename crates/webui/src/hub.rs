@@ -14,9 +14,10 @@ use serde::Deserialize;
 
 use nekyra_core::{
     Account, Contact, ContactId, Element, Event, Message, QqntApi, RECENT_MAX, RECENT_PAGE,
-    RecentContact, Scene,
+    RecentContact, Scene, Sender,
 };
-use serde::Serialize;use tokio::sync::{Notify, broadcast};
+use serde::Serialize;
+use tokio::sync::{Notify, broadcast};
 
 use crate::dto;
 
@@ -31,6 +32,14 @@ const HISTORY_CAP: usize = 2_000;
 
 /// 每个会话最多记多少条待读：只是给红点用，不必精确。
 const UNREAD_LIMIT: u32 = 99;
+
+/// 当前毫秒时刻：给「自己发出去的消息」盖时间戳用。
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|span| span.as_millis() as i64)
+        .unwrap_or(0)
+}
 
 /// 登录页要显示的状态。
 #[derive(Debug, Clone, Default, Serialize)]
@@ -388,8 +397,7 @@ impl Hub {
             let mut queued = self.inner.queued.lock().unwrap();
             let ids: Vec<ContactId> = store.assistant.iter().map(|contact| contact.id).collect();
             for id in ids {
-                let known =
-                    store.messages.contains_key(&id) || store.previews.contains_key(&id);
+                let known = store.messages.contains_key(&id) || store.previews.contains_key(&id);
                 if !known && queued.insert(id) {
                     pending.push_back(id);
                 }
@@ -555,6 +563,39 @@ impl Hub {
                 data: dto::request(&request),
             }),
         }
+    }
+
+    /// 记一条「我们自己经接口发出去」的消息。
+    ///
+    /// 客户端不会把我们发出去的消息再推一遍事件，网页那侧等不到气泡，看起来
+    /// 就像「发出去了但聊天里看不到」。所以发成功之后得自己补一条：落进历史
+    /// 再推给浏览器。自己发的不造红点；同一 id 后到的事件会整条覆盖
+    /// （`remember` 以 id 为唯一键），不会变成两条。
+    pub fn record_sent(&self, contact: ContactId, id: String, elements: Vec<Element>) {
+        let nickname = self
+            .inner
+            .login
+            .lock()
+            .unwrap()
+            .account
+            .as_ref()
+            .map(|account| account.nickname.clone())
+            .unwrap_or_default();
+        let message = Message {
+            id,
+            seq: 0,
+            contact,
+            sender: Sender {
+                uin: self.self_id(),
+                nickname,
+                card: None,
+            },
+            elements,
+            timestamp: now_ms(),
+        };
+        let chat = self.chat_of(message);
+        self.remember(chat.clone(), false);
+        self.publish(UiEvent::Message { data: chat });
     }
 
     /// 统一消息 → 网页上的样子。

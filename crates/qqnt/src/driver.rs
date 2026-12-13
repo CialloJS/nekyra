@@ -684,7 +684,13 @@ impl Driver {
             .call(
                 "session",
                 &["getMsgService", "multiForwardMsgWithComment"],
-                json!([infos, target(source, source_peer), target(source, source_peer), [], {}]),
+                json!([
+                    infos,
+                    target(source, source_peer),
+                    target(source, source_peer),
+                    [],
+                    {}
+                ]),
             )
             .await?;
         result_ok("组装合并转发", &staged)?;
@@ -772,7 +778,9 @@ impl Driver {
 
     /// 进程内钩子的状态。
     async fn hook_status(&self) -> Result<Value> {
-        self.channel.request("hook", json!({ "do": "status" })).await
+        self.channel
+            .request("hook", json!({ "do": "status" }))
+            .await
     }
 
     /// 钩子就绪了没有：没装就装一次（幂等），装不上就当没有。
@@ -1224,8 +1232,7 @@ impl QqntApi for Driver {
         // 内核不给内容时（自建的转发是 ark 卡片，服务端只留了摘要）退回预览
         match result_ok("取合并转发", &raw) {
             Ok(()) => {
-                let nodes: Vec<ForwardNode> =
-                    msg_list(&raw).iter().filter_map(node_of).collect();
+                let nodes: Vec<ForwardNode> = msg_list(&raw).iter().filter_map(node_of).collect();
                 if nodes.is_empty() {
                     self.forward_preview(contact, &peer, &message_id).await
                 } else {
@@ -1282,17 +1289,16 @@ impl QqntApi for Driver {
             match node.id.clone().filter(|id| !id.is_empty()) {
                 Some(id) => {
                     if source.is_none() {
-                        source = Some(self.locate(&id).ok_or_else(|| {
-                            Error::Protocol(format!("不认识这条消息: {id}"))
-                        })?);
+                        source = Some(
+                            self.locate(&id)
+                                .ok_or_else(|| Error::Protocol(format!("不认识这条消息: {id}")))?,
+                        );
                     }
                     ids.push(id);
                 }
                 None => {
                     if node.elements.is_empty() {
-                        return Err(Error::Protocol(
-                            "合并转发的节点既没有 id 也没有内容".into(),
-                        ));
+                        return Err(Error::Protocol("合并转发的节点既没有 id 也没有内容".into()));
                     }
                     ids.push(self.stage_node(node).await?);
                     staged += 1;
@@ -1313,7 +1319,13 @@ impl QqntApi for Driver {
                     .await?
                     .ok_or_else(|| Error::Protocol("取不到当前登录账号".into()))?;
                 let uid = self.uid_of(me.uin).await?;
-                (ContactId { scene: Scene::Private, peer: me.uin }, uid)
+                (
+                    ContactId {
+                        scene: Scene::Private,
+                        peer: me.uin,
+                    },
+                    uid,
+                )
             }
         };
 
@@ -1351,7 +1363,13 @@ impl QqntApi for Driver {
                 .call(
                     "session",
                     &["getMsgService", "multiForwardMsgWithComment"],
-                    json!([infos, target(source, &source_peer), target(contact, &peer), [], {}]),
+                    json!([
+                        infos,
+                        target(source, &source_peer),
+                        target(contact, &peer),
+                        [],
+                        {}
+                    ]),
                 )
                 .await?;
             result_ok("发送合并转发", &sent)?;
@@ -1380,7 +1398,6 @@ impl QqntApi for Driver {
         }
         Err(Error::Protocol("发送合并转发后没等到消息回执".into()))
     }
-
 
     async fn stranger(&self, user: Uin) -> Result<Value> {
         // 两步：号码换成 uid，再按 uid 拉详情。两份各自缺字段，合起来才够用
@@ -2458,7 +2475,9 @@ impl Driver {
                             .map(|member| {
                                 format!(
                                     "@{}",
-                                    member.card.filter(|card| !card.is_empty())
+                                    member
+                                        .card
+                                        .filter(|card| !card.is_empty())
                                         .unwrap_or(member.nickname)
                                 )
                             })
@@ -3366,7 +3385,10 @@ mod tests {
             "uids": [["3889756288", "u_OnS1y45z16rSLajdGGjLpw"]],
         });
         let pairs = uid_pairs(raw.get("uids").unwrap());
-        assert_eq!(pairs, vec![(3889756288, "u_OnS1y45z16rSLajdGGjLpw".to_string())]);
+        assert_eq!(
+            pairs,
+            vec![(3889756288, "u_OnS1y45z16rSLajdGGjLpw".to_string())]
+        );
     }
 
     #[test]
@@ -3460,12 +3482,20 @@ mod tests {
 
     #[test]
     fn 视频与文件元素带出路径与大小() {
-        let video = video_element("11".into(), &media("a.mp4", 2048), "C:/data/video/a.mp4", "abc123");
+        let video = video_element(
+            "11".into(),
+            &media("a.mp4", 2048),
+            "C:/data/video/a.mp4",
+            "abc123",
+        );
         assert_eq!(video["elementType"], json!(5));
         assert_eq!(video["videoElement"]["fileName"], json!("a.mp4"));
         assert_eq!(video["videoElement"]["fileSize"], json!("2048"));
         // 路径用客户端数据目录里那份，不是源文件路径
-        assert_eq!(video["videoElement"]["filePath"], json!("C:/data/video/a.mp4"));
+        assert_eq!(
+            video["videoElement"]["filePath"],
+            json!("C:/data/video/a.mp4")
+        );
         // 上传对账的文件指纹必须带上，缺了内核回 rich media transfer failed
         assert_eq!(video["videoElement"]["videoMd5"], json!("abc123"));
 

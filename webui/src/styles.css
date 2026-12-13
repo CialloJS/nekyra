@@ -1527,6 +1527,9 @@
 
 .time-divider {
   align-self: center;
+  /* 分隔条挂在每条消息的外层容器里，那层是普通块：align-self 不起作用，
+     所以这里补一句居中，时间才落在会话正中间。 */
+  text-align: center;
   margin: 8px 0;
   font-size: var(--font_size_1);
   line-height: var(--line_height_1);

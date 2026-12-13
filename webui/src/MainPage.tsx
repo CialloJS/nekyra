@@ -828,7 +828,11 @@ export default function MainPage({ selfId, account }: Props) {
                 const newest = folded.reduce((acc, item) => Math.max(acc, item.last_time), 0)
                 const fresh = folded.filter((item) => item.unread > 0).length
                 const entry = folded.length > 0 && (
-                  <div className="chat-row" onClick={() => setAssistantOpen(true)}>
+                  <div
+                    key="assistant-entry"
+                    className="chat-row"
+                    onClick={() => setAssistantOpen(true)}
+                  >
                     <AssistantIcon />
                     <div className="chat-main">
                       <div className="chat-line">

@@ -77,9 +77,7 @@ pub enum Dest {
 /// 少写一条就是真身冒充，多写一条是错的。
 pub fn rewrite(body: &[u8], who: &[Who], dest: &Dest) -> Result<Vec<u8>, String> {
     let mut top = parse(body)?;
-    let envelope = field(&top, 2)
-        .ok_or("请求体里没有目标会话")?
-        .clone();
+    let envelope = field(&top, 2).ok_or("请求体里没有目标会话")?.clone();
     if envelope.wire != 2 {
         return Err("请求体里的目标会话不是子消息".into());
     }
@@ -125,7 +123,11 @@ pub fn rewrite(body: &[u8], who: &[Who], dest: &Dest) -> Result<Vec<u8>, String>
     for part in inner {
         if part.num == 1 && part.wire == 2 {
             let target = who.get(count).ok_or_else(|| {
-                format!("节点数对不上：包里 {} 条，只给了 {} 条", count + 1, who.len())
+                format!(
+                    "节点数对不上：包里 {} 条，只给了 {} 条",
+                    count + 1,
+                    who.len()
+                )
             })?;
             count += 1;
             let message = rewrite_node(parse(&part.data)?, target)?;
@@ -155,9 +157,7 @@ pub fn rewrite(body: &[u8], who: &[Who], dest: &Dest) -> Result<Vec<u8>, String>
 
 /// 单条消息：按客户端自己的方言写 uid 与昵称，其余原样。
 fn rewrite_node(mut message: Vec<Field>, who: &Who) -> Result<Vec<Field>, String> {
-    let head_field = field(&message, 1)
-        .ok_or("节点里没有 responseHead")?
-        .clone();
+    let head_field = field(&message, 1).ok_or("节点里没有 responseHead")?.clone();
     if head_field.wire != 2 {
         return Err("节点的 responseHead 不是子消息".into());
     }
@@ -255,7 +255,9 @@ fn parse(mut bytes: &[u8]) -> Result<Vec<Field>, String> {
 fn encode(fields: &[Field]) -> Vec<u8> {
     let mut out = Vec::new();
     for item in fields {
-        out.extend_from_slice(&varint_bytes(u64::from(item.num) << 3 | u64::from(item.wire)));
+        out.extend_from_slice(&varint_bytes(
+            u64::from(item.num) << 3 | u64::from(item.wire),
+        ));
         // 线型 2 的长度前缀由 `data` 的长度现算：`data` 里存的一律是裸内容，
         // 换过值的字段长度会变，前缀必须跟着变
         if item.wire == 2 {
@@ -278,11 +280,7 @@ fn set_varint(fields: &mut Vec<Field>, num: u32, value: u64) {
             item.wire = 0;
             item.data = data;
         }
-        None => fields.push(Field {
-            num,
-            wire: 0,
-            data,
-        }),
+        None => fields.push(Field { num, wire: 0, data }),
     }
 }
 

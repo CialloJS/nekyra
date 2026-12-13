@@ -137,7 +137,11 @@ pub async fn nodes(State(state): State<AppState>) -> Json<Value> {
 
 /// 口令只回「有没有」，不回内容。
 fn secret(value: &str) -> &'static str {
-    if value.is_empty() { "（未设置）" } else { "已设置" }
+    if value.is_empty() {
+        "（未设置）"
+    } else {
+        "已设置"
+    }
 }
 
 /// 保存节点配置的请求体：只收 OneBot 那几段，别的段落不归这一页管。

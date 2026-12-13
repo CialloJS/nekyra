@@ -295,8 +295,15 @@ pub async fn send(State(state): State<AppState>, Json(body): Json<SendBody>) -> 
         _ if !body.text.is_empty() => vec![Element::Text { text: body.text }],
         _ => return bad_request("消息是空的"),
     };
+    // 先把要发的内容留一份：下面 `send` 会把 elements 交出去
+    let sent = elements.clone();
     match state.api.send(contact, elements).await {
-        Ok(message_id) => Json(json!({ "message_id": message_id })).into_response(),
+        Ok(message_id) => {
+            // 客户端不会把我们发出去的消息再推一遍事件，这里自己补一条，
+            // 否则网页等不到气泡，看着就像「发出去了但看不到」
+            state.hub.record_sent(contact, message_id.clone(), sent);
+            Json(json!({ "message_id": message_id })).into_response()
+        }
         Err(error) => fail(error),
     }
 }

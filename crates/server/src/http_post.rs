@@ -20,7 +20,9 @@ pub fn spawn(app: Arc<App>) {
         let client = reqwest::Client::new();
 
         loop {
-            let Ok(event) = events.recv().await else { continue };
+            let Ok(event) = events.recv().await else {
+                continue;
+            };
 
             let targets = app.live.http_post_targets();
             if targets.is_empty() {
