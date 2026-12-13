@@ -108,7 +108,7 @@ jobs:
           cargo zigbuild --release --locked -p nekyra-proton \
             --target "${{ matrix.gnu-target }}.${GLIBC}"
 
-      # 四、打包：主程序 + 桥模块 + 示例配置 + 说明
+      # 四、打包：主程序 + 桥模块 + 说明（配置由程序首次运行自动生成）
       - name: 打包（Windows）
         if: runner.os == 'Windows'
         shell: pwsh
@@ -117,7 +117,6 @@ jobs:
           New-Item -ItemType Directory -Path $out
           Copy-Item target/${{ matrix.target }}/release/nekyra.exe $out/
           Copy-Item target/${{ matrix.target }}/release/nekyra_proton.dll $out/
-          Copy-Item config.example.toml $out/
           Copy-Item README.md $out/
           Compress-Archive -Path $out -DestinationPath "$out.zip"
       - name: 打包（Linux）
@@ -128,7 +127,6 @@ jobs:
           cp "target/${{ matrix.target }}/release/nekyra" "$out/"
           # 桥模块在 gnu 目标目录下（见编译一步的说明）
           cp "target/${{ matrix.gnu-target }}/release/libnekyra_proton.so" "$out/"
-          cp config.example.toml "$out/"
           cp README.md "$out/"
           tar czf "$out.tar.gz" "$out"
 

@@ -240,7 +240,7 @@ impl Config {
 
     /// 首次运行：把内置模板写到 `path`，再用它当配置。
     ///
-    /// 模板就是发布包里那份 `config.example.toml`，编译期嵌进来——注释齐全，
+    /// 模板就是 `crates/config/default.toml`，编译期嵌进二进制——注释齐全，
     /// 用户拿到的是一个能读懂的文件，而不是一串没有解释的键值。
     ///
     /// 写不进去（只读介质、目录不存在）不拦启动：配置已经在内存里了，顶多是
@@ -283,9 +283,9 @@ impl Config {
     }
 }
 
-/// 首次运行生成配置用的模板：编译期把示例文件嵌进二进制，
-/// 发布包因此不必再靠「手动复制示例」这一步。
-const TEMPLATE: &str = include_str!("../../../config.example.toml");
+/// 首次运行生成配置用的模板：编译期把这份带注释的模板嵌进二进制，
+/// 发布包因此不必再附带示例文件、也不用用户手动复制。
+const TEMPLATE: &str = include_str!("../default.toml");
 
 /// 原子写：先落 `.tmp` 再改名，任何时刻读到的都是完整文件。
 fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {

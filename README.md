@@ -49,7 +49,7 @@ cargo build --release
 
 ## 配置速览
 
-全部配置见 [config.example.toml](config.example.toml)，常用的几项：
+全部配置项都在首次运行自动生成的 `config.toml` 里，带完整注释；常用的几项：
 
 - `onebot.http.token` / `onebot.ws.token`：OneBot 鉴权 token
 - `onebot.reverse_ws`：反向 WS 上报目标（可配多组）
