@@ -70,9 +70,10 @@ jobs:
         with:
           tool: cross
 
-      # 三、编译：整个 workspace，nekyra 主程序与 nekyra_proton 桥模块一次出齐
+      # 三、编译：--workspace 必须带——nekyra-proton 是独立 cdylib，
+      # 没有任何包依赖它，不带就只编主程序，桥模块的产物不会出来
       - name: 编译
-        run: ${{ matrix.builder }} build --release --target ${{ matrix.target }} --locked
+        run: ${{ matrix.builder }} build --workspace --release --target ${{ matrix.target }} --locked
 
       # 四、打包：主程序 + 桥模块 + 示例配置 + 说明
       - name: 打包（Windows）
