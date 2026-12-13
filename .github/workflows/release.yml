@@ -1,17 +1,18 @@
-# 发行版构建：推 tag（v*）或手动触发，产出各平台压缩包并发布 GitHub Release
+# 发行版构建：推 tag（v*）、version.yml 显式唤起或手动触发，产出各平台压缩包并发布 GitHub Release
 #
 # 产物清单：
-#   - Windows x64：nekyra.exe + nekyra_proton.dll + 示例配置（zip）
-#   - Linux x86_64 / aarch64 / armv7：nekyra + libnekyra_proton.so + 示例配置（tar.gz）
+#   - Windows x64：nekyra.exe + nekyra_proton.dll + README（zip）
+#   - Linux x86_64 / aarch64 / armv7：nekyra + libnekyra_proton.so + README（tar.gz）
 #     主程序 musl 全静态不依赖 glibc；桥模块 .so 是动态链接的 gnu 构建
 #     （musl crt-static 与 cdylib 互斥，且 .so 本来就要被 QQNT 动态加载）
+#   配置文件不进包：程序首次运行会按内置模板自动生成 config.toml。
 name: Release
 
 on:
   push:
     tags: ['v*']
-  # release-please 经 API 创建 Release：API 建的 tag 不触发 push 事件，
-  # 但会发 released 事件，靠它兜住自动发布的场景
+  # GITHUB_TOKEN 推出去的 tag 不会触发 push 事件，version.yml 打完 tag 会用
+  # `gh workflow run` 显式唤起本 workflow；下面两条是手动兜底入口
   release:
     types: [released]
   workflow_dispatch:

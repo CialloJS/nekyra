@@ -4,8 +4,8 @@ members = ["crates/*"]
 
 [package]
 name = "nekyra"
-# 版本在这里以字面量维护（release-please 的 rust 类型只认 [package] 的字面量），
-# 各成员 crate 用下面的 workspace.package 继承，属于内部版本，不影响发行
+# 版本由 .github/workflows/version.yml 按提交信息自动改写（feat 进 minor、fix 进 patch），
+# 这里保持字面量；各成员 crate 用下面的 workspace.package 继承，属于内部版本，不影响发行
 version = "1.2.0"
 edition.workspace = true
 license.workspace = true
