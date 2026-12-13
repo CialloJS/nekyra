@@ -25,6 +25,14 @@ mod linux;
 #[cfg(unix)]
 pub use linux::*;
 
+/// 桥在客户端里装好后的文件名，两个平台的落点不一样：
+/// Windows 顶替客户端会 `require` 的私有模块 `qq-proton.node`，
+/// Linux 是入口脚本（`app_launcher/nk_entry.js`）旁边被 `require` 的桥模块。
+#[cfg(windows)]
+pub const PROTON: &str = "qq-proton.node";
+#[cfg(unix)]
+pub const PROTON: &str = "nk_bridge.node";
+
 /// 从客户端可执行文件推断出 `resources/app`。
 ///
 /// 新版把 app 放在 `versions/<版本>/resources/app`（支持多版本共存），取最新的

@@ -8,12 +8,9 @@ use std::path::{Path, PathBuf};
 
 use nekyra_core::{Error, Result};
 
-use super::write_boot;
+use super::{PROTON, write_boot};
 
 type Handle = *mut c_void;
-
-/// 客户端主进程会 `require` 的私有模块。
-pub const PROTON: &str = "qq-proton.node";
 
 /// 进程快照里的一条记录，字段顺序必须与 Win32 的 PROCESSENTRY32W 一致。
 #[repr(C)]
