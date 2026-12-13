@@ -68,11 +68,9 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup target add ${{ matrix.target }}
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            rustup target add "${LINUX_GNU_TARGET}"
-          fi
-        env:
-          LINUX_GNU_TARGET: ${{ matrix.gnu-target }}
+      - name: 补装 gnu 目标（桥模块用）
+        if: runner.os == 'Linux'
+        run: rustup target add ${{ matrix.gnu-target }}
       - name: 安装 cross
         if: matrix.builder == 'cross'
         uses: taiki-e/install-action@v2
