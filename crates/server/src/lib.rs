@@ -157,7 +157,7 @@ impl Stats {
     pub fn ws_leave(&self) {
         let _ = self
             .ws_clients
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                 Some(value.saturating_sub(1))
             });
     }

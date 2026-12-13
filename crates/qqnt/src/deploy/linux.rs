@@ -14,12 +14,10 @@ use std::process::{Command, Stdio};
 
 use nekyra_core::{Error, Result};
 
-use super::write_boot;
+use super::{PROTON, write_boot};
 
 /// 我们的入口脚本：客户端从 `package.json` 的 `main` 找到它。
 pub const ENTRY: &str = "nk_entry.js";
-/// 桥模块：入口脚本 `require` 的 N-API 扩展。
-pub const BRIDGE: &str = "nk_bridge.node";
 /// 入口脚本所在的目录，与客户端自带的 `app_launcher` 同一个地方。
 const LAUNCHER: &str = "app_launcher";
 /// `package.json` 的留底。
@@ -224,7 +222,7 @@ pub fn deploy(app_dir: &Path, port: u16, silent: bool, instance: &Path) -> Resul
 /// 运行中的客户端已经把旧模块映射进内存，直接覆写会拿到 `ETXTBSY`，
 /// 所以先写临时文件再改名 —— 换的是目录项，老进程继续用老映像。
 pub fn deploy_proton(app_dir: &Path, proxy: &Path) -> Result<PathBuf> {
-    let target = app_dir.join(LAUNCHER).join(BRIDGE);
+    let target = app_dir.join(LAUNCHER).join(PROTON);
     if std::fs::read(&target).ok() == std::fs::read(proxy).ok() {
         return Ok(target);
     }
