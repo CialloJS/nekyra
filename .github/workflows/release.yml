@@ -9,6 +9,10 @@ name: Release
 on:
   push:
     tags: ['v*']
+  # release-please 经 API 创建 Release：API 建的 tag 不触发 push 事件，
+  # 但会发 released 事件，靠它兜住自动发布的场景
+  release:
+    types: [released]
   workflow_dispatch:
 
 permissions:
