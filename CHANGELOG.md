@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/CialloJS/nekyra/compare/v1.1.0...v1.2.0) (2026-12-13)
+
+
+### Features
+
+* 首次运行自动生成 config.toml，不再需要手动复制示例文件 ([bad6408](https://github.com/CialloJS/nekyra/commit/bad6408cb332b8046b7b8beba5bfd9279aadce9c))
+
 ## [1.1.0](https://github.com/CialloJS/nekyra/compare/nekyra-v1.0.0...nekyra-v1.1.0) (2026-12-13)
 
 
