@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.4.0](https://github.com/CialloJS/nekyra/compare/v1.3.0...v1.4.0) (2026-12-14)
+
+### 新功能
+
+- feat: 补齐群文件与资料类接口，修文件发送超时和启动期未就绪
+
+### 修复
+
+- fix(ci): 修正 Docker 构建摘要里的镜像引用与变量名
+
 ## [1.3.0](https://github.com/CialloJS/nekyra/compare/v1.2.2...v1.3.0) (2026-12-14)
 
 ### 新功能
