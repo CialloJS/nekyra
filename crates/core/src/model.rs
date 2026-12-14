@@ -171,7 +171,7 @@ pub enum Element {
         /// 0 普通图片 / 1 表情包
         #[serde(default)]
         sub_type: u8,
-        /// 像素宽。调用方给了就用给的，缺了由内核读文件头自动探测
+        /// 像素宽。调用方给了就用给的，缺了由客户端自己的解码器量出来
         #[serde(default)]
         width: Option<u32>,
         #[serde(default)]
@@ -196,7 +196,7 @@ pub enum Element {
         file: Option<String>,
         #[serde(default)]
         summary: Option<String>,
-        /// 像素宽。调用方给了就用给的，缺了由内核解析 MP4 头自动探测
+        /// 像素宽。调用方给了就用给的；客户端没有读本地视频尺寸的接口，缺了就留 0
         #[serde(default)]
         width: Option<u32>,
         #[serde(default)]

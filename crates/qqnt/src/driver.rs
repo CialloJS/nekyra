@@ -1,5 +1,5 @@
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -11,7 +11,6 @@ use crate::bridge::Channel;
 use crate::forge;
 use crate::media;
 use crate::names;
-use crate::probe;
 use nekyra_core::{
     Account, Contact, ContactId, Element, Error, ForwardNode, LoginAccount, Message, QqntApi,
     RECENT_MAX, RecentContact, Result, Scene, Sender, Uin, flag, int, text, text_or_none,
@@ -265,6 +264,28 @@ impl Driver {
         self.channel
             .request("call", json!({ "root": root, "path": path, "args": args }))
             .await
+    }
+
+    /// 量一张本地图片的宽高：交给客户端自己的解码器，不手写文件头解析。
+    ///
+    /// 客户端本来就要按这张图排版、做缩略图，它认出来的尺寸才是「客户端眼里的尺寸」；
+    /// 自己读文件头既要在各种容器变体上兜底，又和客户端可能不一致。量不出来（客户端
+    /// 解不开、桥不通）就给 0×0：宽高只是排版提示，不该拖垮整条消息的发送。
+    pub async fn image_size(&self, path: &Path) -> (u32, u32) {
+        let raw = match self
+            .channel
+            .request("image", json!({ "path": path.to_string_lossy() }))
+            .await
+        {
+            Ok(raw) => raw,
+            Err(error) => {
+                tracing::debug!(error = %error, "客户端量不出图片尺寸");
+                return (0, 0);
+            }
+        };
+        let width = raw.get("width").and_then(Value::as_u64).unwrap_or(0);
+        let height = raw.get("height").and_then(Value::as_u64).unwrap_or(0);
+        (width as u32, height as u32)
     }
 
     /// 在客户端里挂监听：回调里出现的每个 `on*` 都以事件推回宿主。
@@ -2793,11 +2814,11 @@ impl Driver {
     ) -> Result<Value> {
         let name = media.file_name();
         let placed = self.place_media(media, 2, &name).await?;
-        // 调用方给了就用给的，没给就读文件头探测：宽高是 0 时客户端按 0×0 排版，
+        // 调用方给了就用给的，没给就问客户端量：宽高是 0 时客户端按 0×0 排版，
         // 缩略图会糊成一小团
         let (width, height) = match (width, height) {
             (Some(width), Some(height)) if width > 0 && height > 0 => (width, height),
-            _ => probe::image(&media.path).unwrap_or((0, 0)),
+            _ => self.image_size(&media.path).await,
         };
         Ok(json!({
             "elementType": 2,
@@ -3017,8 +3038,8 @@ fn market_face_element(
 }
 
 /// 视频元素。`filePath` 要给客户端数据目录里那份，`videoMd5` 是文件指纹（小写）；
-/// 宽高与时长尽量自己读 MP4 头填上（`thumbWidth`/`thumbHeight`/`fileTime`），
-/// 读不出就留 0，缩略图字段留空让内核自己抽帧生成。
+/// 宽高用调用方给的（OneBot 的 video 段可以带），没给就留 0 —— 客户端没对外暴露
+/// 读本地视频宽高/时长的接口，缩略图由内核自己抽帧生成。
 fn video_element(
     element_id: String,
     media: &MediaFile,
@@ -3027,10 +3048,9 @@ fn video_element(
     width: Option<u32>,
     height: Option<u32>,
 ) -> Value {
-    let (size, seconds) = probe::video(&media.path);
     let (width, height) = match (width, height) {
         (Some(width), Some(height)) if width > 0 && height > 0 => (width, height),
-        _ => size.unwrap_or((0, 0)),
+        _ => (0, 0),
     };
     json!({
         "elementType": 5,
@@ -3044,7 +3064,7 @@ fn video_element(
             "thumbPath": { "$map": {} },
             "thumbWidth": width,
             "thumbHeight": height,
-            "fileTime": seconds.unwrap_or(0),
+            "fileTime": 0,
         }
     })
 }

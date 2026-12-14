@@ -295,6 +295,8 @@ fn handle(env: Env, request: &Json) -> Json {
         "keys" => keys(env, &args),
         "exports" => exports(env, &args),
         "members" => members(env, &args),
+        // 量本地图片宽高：走客户端自己的解码器，不手写文件头解析
+        "image" => image_size(env, &args),
         // 诊断用：逐个名字试读，把「读到了什么 / 为什么读不到」摊出来
         "props" => props(env, &args),
         "sessions" => sessions(env, &args),
@@ -691,6 +693,58 @@ fn members(env: Env, args: &Json) -> Result<Json, String> {
         .map(|proto| value::names(env, proto))
         .unwrap_or_default();
     Ok(json!({ "class": own, "prototype": prototype }))
+}
+
+/// `image`：量一张本地图片的宽高。
+///
+/// 不手写文件头解析：客户端本来就要按这张图排版、生成缩略图，它自己的解码器
+/// （Electron 的 `nativeImage`）认出来的尺寸才是「客户端眼里的尺寸」。解不开的文件
+/// 返回 0×0，调用方按 0 处理。
+fn image_size(env: Env, args: &Json) -> Result<Json, String> {
+    let path = args.get("path").and_then(Json::as_str).ok_or("缺少 path")?;
+    let electron = electron(env)?;
+    let native = value::named_any(env, electron, "nativeImage").ok_or("客户端没有 nativeImage")?;
+    let create =
+        value::named_any(env, native, "createFromPath").ok_or("客户端没有 createFromPath")?;
+    let file = value::string(env, path).ok_or("参数不合法")?;
+    let image = invoke(env, native, create, &[file])?;
+    // 解不开时得到的是一张空图：先问 isEmpty，别把「解不开」当成「图就这么小」
+    if let Some(empty) = value::named_any(env, image, "isEmpty") {
+        let blank = invoke(env, image, empty, &[])
+            .map(|out| value::read(env, out).as_bool().unwrap_or(false))
+            .unwrap_or(false);
+        if blank {
+            return Ok(json!({ "width": 0, "height": 0 }));
+        }
+    }
+    let get_size = value::named_any(env, image, "getSize").ok_or("客户端没有 getSize")?;
+    let size = invoke(env, image, get_size, &[])?;
+    Ok(json!({
+        "width": number(env, size, "width"),
+        "height": number(env, size, "height"),
+    }))
+}
+
+/// Electron 本体：主进程里 `require('electron')` 拿到的那套 API。
+fn electron(env: Env) -> Result<Value, String> {
+    if let Ok(found) = require(env, "electron") {
+        return Ok(found);
+    }
+    // `createRequire` 按基准目录解析，裸模块名不一定认得；退回入口模块自己的 require
+    let global = value::global(env).ok_or("拿不到全局对象")?;
+    let process = value::named(env, global, "process").ok_or("拿不到 process")?;
+    let main = value::named_any(env, process, "mainModule").ok_or("拿不到 mainModule")?;
+    let load = value::named_any(env, main, "require").ok_or("拿不到 require")?;
+    let name = value::string(env, "electron").ok_or("参数不合法")?;
+    invoke(env, main, load, &[name])
+}
+
+/// 读对象上的一个数字字段：没有或不是数字都算 0。
+fn number(env: Env, object: Value, key: &str) -> u64 {
+    value::named(env, object, key)
+        .map(|found| value::read(env, found))
+        .and_then(|json| json.as_u64())
+        .unwrap_or(0)
 }
 
 /// `props`：从模块（或全局对象）起步，按名字落位后逐个试读指定的名字。
