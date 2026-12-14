@@ -196,7 +196,7 @@ pub enum Element {
         file: Option<String>,
         #[serde(default)]
         summary: Option<String>,
-        /// 像素宽。调用方给了就用给的；客户端没有读本地视频尺寸的接口，缺了就留 0
+        /// 像素宽。调用方给了就先用；缺了由客户端抽出的视频封面量出来
         #[serde(default)]
         width: Option<u32>,
         #[serde(default)]
@@ -208,6 +208,9 @@ pub enum Element {
         url: Option<String>,
         #[serde(default)]
         size: Option<u64>,
+        /// 群文件所在的文件夹 id。空表示群根目录；私聊文件没有这个概念。
+        #[serde(default)]
+        folder: Option<String>,
     },
     Reply {
         id: String,
@@ -286,6 +289,12 @@ pub enum Element {
     /// 时间线就比客户端少一截；留成一种元素，两边条数才对得上。
     Tip {
         text: String,
+        /// 列表预览用的短句。
+        ///
+        /// 戳一戳这类灰条的 `text` 里是号码占位（前端拿它换昵称），会话列表
+        /// 没有那层上下文，直接显示会是一串号码；另留一份不带号码的。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        brief: Option<String>,
     },
 }
 
@@ -345,7 +354,7 @@ impl Message {
                 Element::Json { .. } | Element::Xml { .. } => {}
                 Element::Reply { .. } | Element::Anonymous { .. } => {}
                 // 系统提示本身就是给人看的一句话，原样当正文
-                Element::Tip { text } => out.push_str(text),
+                Element::Tip { text, .. } => out.push_str(text),
             }
         }
         out

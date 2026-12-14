@@ -41,7 +41,16 @@ pub fn event_with(event: &Event, self_id: i64, self_events: bool, format: Format
             }
             Some(message_event(message, self_id, now(), format))
         }
-        Event::Notice(notice) => Some(notice_event(notice, self_id)),
+        Event::Notice(notice) => {
+            // 自己发起的戳一戳不上报：下游会把它当成「别人戳我」再响应一遍，
+            // 等于自己触发自己（和消息一样，是否上报自己交给 `report_self`）
+            if let Notice::Poke { user, .. } = notice {
+                if !self_events && self_id != 0 && *user == self_id {
+                    return None;
+                }
+            }
+            Some(notice_event(notice, self_id))
+        }
         Event::Request(request) => Some(request_event(request, self_id)),
         // 历史消息与会话快照不是「刚发生的事」：上报上去下游会把旧消息当成
         // 新消息再处理一遍。要历史的走 `get_group_msg_history` 这类主动接口。
@@ -169,6 +178,7 @@ fn notice_event(notice: &Notice, self_id: i64) -> Value {
             user,
             target,
             time,
+            ..
         } => {
             let mut body = json!({
                 "time": time, "self_id": self_id, "post_type": "notice",
@@ -324,7 +334,9 @@ fn segment(element: &Element) -> Value {
             }
             json!({ "type": "video", "data": data })
         }
-        Element::File { name, url, size } => json!({
+        Element::File {
+            name, url, size, ..
+        } => json!({
             "type": "file",
             "data": { "file": name, "url": url, "file_size": size }
         }),
@@ -412,7 +424,7 @@ fn segment(element: &Element) -> Value {
             "data": { "ignore": if *ignore { "1" } else { "0" } }
         }),
         // 系统提示在 OneBot 侧没有对应段类型，按纯文本上报最不容易让调用方炸
-        Element::Tip { text } => json!({ "type": "text", "data": { "text": text } }),
+        Element::Tip { text, .. } => json!({ "type": "text", "data": { "text": text } }),
     }
 }
 
@@ -536,6 +548,7 @@ fn build(kind: &str, data: &Value) -> Option<Element> {
             name: text_of("file"),
             url: opt("url"),
             size: int(data.get("file_size")).map(|v| v.max(0) as u64),
+            folder: None,
         },
         "reply" => Element::Reply { id: text_of("id") },
         "json" => Element::Json {
@@ -660,7 +673,7 @@ pub fn to_cq(elements: &[Element]) -> String {
             Element::Text { text } => out.push_str(&escape(text)),
             Element::Anonymous { .. } => {}
             // 系统提示当纯文本，CQ 里没有它的段类型
-            Element::Tip { text } => out.push_str(&escape(text)),
+            Element::Tip { text, .. } => out.push_str(&escape(text)),
             other => {
                 out.push_str("[CQ:");
                 out.push_str(&cq_body(other));
@@ -731,7 +744,9 @@ fn cq_body(element: &Element) -> String {
             push("summary", &opt(summary));
             "video"
         }
-        Element::File { name, url, size } => {
+        Element::File {
+            name, url, size, ..
+        } => {
             push("file", name);
             push("url", &opt(url));
             push("file_size", &size.unwrap_or(0).to_string());
@@ -1083,7 +1098,7 @@ mod tests {
         ));
         assert!(matches!(
             &elements[7],
-            Element::File { name, url: Some(url), size: Some(100) }
+            Element::File { name, url: Some(url), size: Some(100), .. }
                 if name == "a.txt" && url == "http://x/a.txt"
         ));
         assert!(matches!(&elements[8], Element::Reply { id } if id == "5"));
@@ -1252,5 +1267,32 @@ mod tests {
             }
             other => panic!("应为合并转发: {other:?}"),
         }
+    }
+
+    #[test]
+    fn 自己发起的戳一戳不上报() {
+        let mine = Notice::Poke {
+            contact: nekyra_core::ContactId::private(2794902431),
+            user: 3774177076,
+            target: 2794902431,
+            text: None,
+            time: 1_797_264_187,
+        };
+        // 本账号发起的戳一戳不上报：下游会当成「别人戳我」再响应，自己触发自己
+        assert!(event(&Event::Notice(mine.clone()), 3774177076, false).is_none());
+        // 配置要求上报自己时照常放行
+        assert!(event(&Event::Notice(mine), 3774177076, true).is_some());
+        // 别人戳我照常上报
+        let theirs = Notice::Poke {
+            contact: nekyra_core::ContactId::private(3774177076),
+            user: 2794902431,
+            target: 3774177076,
+            text: None,
+            time: 1_797_264_187,
+        };
+        let body = event(&Event::Notice(theirs), 3774177076, false).expect("别人戳我要上报");
+        assert_eq!(body["sub_type"], "poke");
+        assert_eq!(body["user_id"], 2794902431_i64);
+        assert_eq!(body["target_id"], 3774177076_i64);
     }
 }

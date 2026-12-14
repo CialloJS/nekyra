@@ -33,7 +33,8 @@ const HISTORY_CAP: usize = 2_000;
 /// 每个会话最多记多少条待读：只是给红点用，不必精确。
 const UNREAD_LIMIT: u32 = 99;
 
-/// 当前毫秒时刻：给「自己发出去的消息」盖时间戳用。
+/// 当前毫秒时刻：给「自己发出去的消息」盖时间戳用（对外仍是秒，跟
+/// `msgTime` 同一把尺子，这里只是先取毫秒再整除）。
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -74,7 +75,7 @@ pub struct ChatMessage {
     pub peer: i64,
     pub sender: i64,
     pub nickname: String,
-    /// 毫秒时间戳（与消息里的 `msgTime` 同一把尺子）
+    /// 时间戳（秒，与内核 `msgTime` 同一把尺子）
     pub time: i64,
     /// 是不是自己发的：决定气泡靠哪边
     pub outgoing: bool,
@@ -591,7 +592,7 @@ impl Hub {
                 card: None,
             },
             elements,
-            timestamp: now_ms(),
+            timestamp: now_ms() / 1000,
         };
         let chat = self.chat_of(message);
         self.remember(chat.clone(), false);
@@ -825,8 +826,9 @@ fn summary(elements: &[Element]) -> String {
                 text.push_str(summary.as_deref().unwrap_or("[表情包]"))
             }
             Element::Markdown { content } => text.push_str(content),
-            // 系统提示本身就是一句人话
-            Element::Tip { text: body } => text.push_str(body),
+            // 系统提示本身就是一句人话；戳一戳这类灰条正文里是号码占位，
+            // 列表预览没有换昵称的上下文，用不带号码的 brief
+            Element::Tip { text: body, brief } => text.push_str(brief.as_deref().unwrap_or(body)),
             Element::Music(music) => {
                 text.push_str("[音乐] ");
                 text.push_str(music.title.as_deref().unwrap_or(""));

@@ -147,6 +147,43 @@ export const api = {
       body: JSON.stringify({ scene, peer, text }),
     }),
 
+  /** 按元素发：图片、文件这些没有纯文本形态的消息走这条。 */
+  sendElements: (scene: string, peer: number, elements: unknown[]) =>
+    request<{ message_id: string }>('/api/messages', {
+      method: 'POST',
+      body: JSON.stringify({ scene, peer, elements }),
+    }),
+
+  /** 先把文件传到后端临时目录，拿回来的 path 再当元素发出去。 */
+  upload: async (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    const headers = new Headers()
+    const current = token()
+    if (current) headers.set('x-nekyra-token', current)
+    // 这里不能设 content-type：multipart 的 boundary 要浏览器自己填
+    const response = await fetch('/api/upload', { method: 'POST', headers, body: form })
+    if (response.status === 401) throw new UnauthorizedError()
+    if (!response.ok) {
+      let message = `上传失败（${response.status}）`
+      try {
+        const body = (await response.json()) as { error?: string }
+        if (body?.error) message = body.error
+      } catch {
+        // 不是 JSON 就沿用状态码那句
+      }
+      throw new Error(message)
+    }
+    return (await response.json()) as { path: string; name: string; size: number }
+  },
+
+  /** 戳一戳：私聊戳对方，群里要指到具体成员。 */
+  poke: (scene: string, peer: number, user: number) =>
+    request<{ ok: boolean }>('/api/poke', {
+      method: 'POST',
+      body: JSON.stringify({ scene, peer, user }),
+    }),
+
   // ---- 控制台 ----
 
   /** 总览：版本、运行时长、登录态、各项计数 */

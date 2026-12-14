@@ -80,6 +80,12 @@ fn messages(data: &Value) -> Vec<Event> {
             continue;
         }
         if has_gray_tip(item) {
+            // 戳一戳灰条不落成提示：同一次戳一戳会同时走系统消息与灰条，
+            // 先到的已经上报成通知，后到的这条在 `poke_from_tip` 里被去重
+            // 拦下，再留一条 `Tip` 就成了重复的两行
+            if poke_shaped(tip_of(item).expect("has_gray_tip 已确认灰条非空")) {
+                continue;
+            }
             // 翻不成通知的灰条：留成一条居中的系统提示
             if let Some(message) = message(item) {
                 out.push(Event::Message(message));
@@ -105,7 +111,12 @@ fn messages(data: &Value) -> Vec<Event> {
 /// 照样占一条。真正不要的只有元素全空、什么都渲染不出来的记录。
 pub fn plain_messages(list: &[Value]) -> Vec<Message> {
     list.iter()
-        .filter_map(message)
+        .filter_map(|item| {
+            // 历史里的普通消息也顺手攒换算表：同批的戳一戳灰条只带 uid，
+            // 靠它才换得出号码、拼出「谁戳了谁」
+            learn(item);
+            message(item)
+        })
         .filter(|message| !message.elements.is_empty())
         .collect()
 }
@@ -138,10 +149,7 @@ pub fn message(raw: &Value) -> Option<Message> {
     }
 
     let scene = scene_of(raw);
-    // 群聊 peer 是群号，私聊 peer 是好友 uin；两者都在 peerUin 里，peerUid 兜底
-    let peer = int(raw.get("peerUin"))
-        .or_else(|| int(raw.get("peerUid")))
-        .unwrap_or(0);
+    let peer = peer_uin(raw);
 
     // 群名片优先当昵称：群里显示的就是它
     let member = text_or_none(raw.get("sendMemberName"));
@@ -164,11 +172,12 @@ pub fn message(raw: &Value) -> Option<Message> {
         // 时间线的条数才和客户端对得上
         elements: match tip_of(raw) {
             Some(tip) => vec![Element::Tip {
-                text: tip_text(tip),
+                text: tip_text(raw, tip),
+                brief: tip_brief(tip),
             }],
             None => elements(raw.get("elements")),
         },
-        timestamp: int(raw.get("msgTime")).unwrap_or(0),
+        timestamp: epoch(raw).unwrap_or(0),
     })
 }
 
@@ -176,13 +185,90 @@ pub fn message(raw: &Value) -> Option<Message> {
 ///
 /// 客户端把文案放在好几个地方，按可靠程度依次试：撤回类带现成措辞、
 /// 模板灰条写在 XML 的 `txt="…"` 属性里、新版模板塞在 `jsonStr` 的 JSON 里。
+/// 戳一戳（拍一拍）这类灰条把双方写成 uid，历史里也按记录换成号码拼出
+/// 「谁 动作 谁 后缀」——前端再把号码换成昵称，不然只剩一句「戳了戳」。
 /// 全都取不到就给一句「系统提示」——这条记录总得留在时间线上，不能整条丢。
-fn tip_text(tip: &Value) -> String {
+fn tip_text(raw: &Value, tip: &Value) -> String {
+    if poke_shaped(tip) {
+        if let Some(found) = poke_tip_text(raw, tip) {
+            return found;
+        }
+    }
+    match tip_wording(tip) {
+        Some(found) => found,
+        None => {
+            // 取不到文案的灰条把原文记一笔，好照着补解析
+            tracing::debug!(raw = %tip, "灰条取不到文案");
+            "系统提示".to_string()
+        }
+    }
+}
+
+/// 灰条在会话列表预览里用的短句：只留措辞、不带号码占位。
+///
+/// `text` 里的号码要前端才换得出昵称，列表预览没有这层上下文，所以戳一戳
+/// 这类灰条另给一份不带号码的，免得预览变成一串号码。
+fn tip_brief(tip: &Value) -> Option<String> {
+    if !poke_shaped(tip) {
+        return None;
+    }
+    let brief = tip_wording(tip)?;
+    // 号码占位的原文本来就不用 brief；措辞里带号码时也留不了
+    (!brief.chars().any(|c| c.is_ascii_digit())).then_some(brief)
+}
+
+/// 戳一戳灰条在历史里的文案（号码占位）。
+///
+/// 历史不走通知，灰条直接落成一条 `Tip`，文案得和实时那条同形：
+///   - 模板灰条：`poke_text` 按 `items` 顺序拼出「号码 动作 号码 后缀」；
+///   - AIO 操作灰条：只有一句动作词（「拍了拍」），把发起者号码补在前头。
+/// 换不出号码就返回 `None`，交给 `tip_wording` 兜。
+///
+/// 这里不碰 `poke_fresh`：回看历史不是一次新的戳，不能占掉去重的名额。
+fn poke_tip_text(raw: &Value, tip: &Value) -> Option<String> {
+    if let Some(found) = poke_text(raw, tip) {
+        return Some(found);
+    }
+    // 模板灰条缺了号码只剩碎片（「戳了戳的肩膀…」），不如不用
+    if poke_uids(tip).is_some() {
+        return None;
+    }
+    // AIO 操作灰条：发起者是这条灰条的发送者，被戳的是 `peerUid`
+    let sender = uin_of(raw.get("senderUin"))
+        .or_else(|| who(raw, raw.get("senderUid")))
+        .or_else(|| who(raw, raw.get("fromUid")))
+        .filter(|uin| *uin != 0);
+    let target = tip
+        .get("aioOpGrayTipElement")
+        .filter(|aio| aio.is_object())
+        .and_then(|aio| who(raw, aio.get("peerUid")).or_else(|| uin_of(aio.get("peerUin"))))
+        .filter(|uin| *uin != 0);
+    match (sender, tip_wording(tip)) {
+        // 现成措辞没带号码（「拍了拍」）：把发起者补在前头
+        (Some(user), Some(word)) if !word.chars().any(|c| c.is_ascii_digit()) => {
+            Some(format!("{user} {word}"))
+        }
+        (_, Some(word)) => Some(word),
+        // 连动作词都没有：按「发起者 戳了戳 被戳者」拼一句，总比「系统提示」强
+        (Some(user), None) => Some(match target {
+            Some(target) if target == user => format!("{user} 戳了戳自己"),
+            Some(target) => format!("{user} 戳了戳 {target}"),
+            None => format!("{user} 戳了戳"),
+        }),
+        (None, None) => None,
+    }
+}
+
+/// 灰条里现成的那句原文；取不到就是 `None`，不编。
+///
+/// 与 `tip_text` 的区别是这里不做「系统提示」兜底：戳一戳这类事件拿它当
+/// 客户端原文用，兜一句假话出去还不如没有。
+fn tip_wording(tip: &Value) -> Option<String> {
     for path in ["/revokeElement/wording", "/aioOpGrayTipElement/wording"] {
         if let Some(found) = tip.pointer(path).and_then(Value::as_str) {
             let found = found.trim();
             if !found.is_empty() {
-                return found.to_string();
+                return Some(found.to_string());
             }
         }
     }
@@ -192,7 +278,7 @@ fn tip_text(tip: &Value) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default();
     if let Some(found) = attr_of(xml, "txt") {
-        return found;
+        return Some(found);
     }
     // 新版模板：`jsonGrayTipElement.jsonStr` 里是 JSON，文案在 text/items 里
     let json = tip
@@ -204,7 +290,7 @@ fn tip_text(tip: &Value) -> String {
             if let Some(found) = parsed.get(key).and_then(Value::as_str) {
                 let found = found.trim();
                 if !found.is_empty() {
-                    return found.to_string();
+                    return Some(found.to_string());
                 }
             }
         }
@@ -219,11 +305,11 @@ fn tip_text(tip: &Value) -> String {
                 .collect::<Vec<_>>()
                 .concat();
             if !joined.trim().is_empty() {
-                return joined;
+                return Some(joined);
             }
         }
     }
-    "系统提示".to_string()
+    None
 }
 
 /// 从一段 XML 里取某个属性的值：灰条的文案都写成 `txt="…"`。
@@ -302,22 +388,48 @@ fn poke_from_tip(raw: &Value, tip: &Value, sender: i64) -> Option<Notice> {
     let aio = tip.get("aioOpGrayTipElement").filter(|aio| aio.is_object());
     let uids = poke_uids(tip);
 
-    // 私聊的双方就是「记录的对端」和「自己」，号码记录里现成，不必换算：
-    // 灰条里第一个 uid 是对端就是对方戳我，否则是我戳对方
+    // 私聊的双方就是「记录的对端」和「自己」：模板里两个 uid 的顺序就是
+    // 「发起、被戳」，都换得出号码就直接用；换不出再退回「对端 + 自己」
     if contact.scene == Scene::Private {
         if let Some(uids) = uids.as_ref() {
             let peer_uid = text(raw.get("peerUid"));
             let me = names::self_uin().unwrap_or(sender);
-            let (user, target) = if uids.first().is_some_and(|uid| *uid == peer_uid) {
-                (contact.peer, me)
+            let resolved: Vec<i64> = uids
+                .iter()
+                .map(|uid| uid_uin(raw, uid).unwrap_or(0))
+                .collect();
+            let (user, target) = if resolved.len() >= 2 && resolved[0] != 0 && resolved[1] != 0 {
+                (resolved[0], resolved[1])
             } else {
-                (me, contact.peer)
+                // 灰条记录里 `peerUin` 常是 "0"，对端得从 `peerUid` 换算
+                let peer = if contact.peer > 0 {
+                    contact.peer
+                } else {
+                    names::uin(&peer_uid).unwrap_or(0)
+                };
+                if uids.first().is_some_and(|uid| *uid == peer_uid) {
+                    (peer, me)
+                } else {
+                    (me, peer)
+                }
             };
-            if target != 0 && poke_fresh(user, target) {
+            // 会话对端：记录里换不出来就取双方里不是自己的那个；自己戳自己
+            // 时没有「另一个」，对端就是自己
+            let peer = if contact.peer > 0 {
+                contact.peer
+            } else {
+                [user, target]
+                    .into_iter()
+                    .find(|uin| *uin != 0 && *uin != me)
+                    .or_else(|| names::uin(&peer_uid))
+                    .unwrap_or(me)
+            };
+            if user != 0 && target != 0 && peer != 0 && poke_fresh(user, target) {
                 return Some(Notice::Poke {
-                    contact,
+                    contact: ContactId::private(peer),
                     user,
                     target,
+                    text: poke_text(raw, tip).or_else(|| tip_wording(tip)),
                     time: seconds(raw),
                 });
             }
@@ -353,8 +465,50 @@ fn poke_from_tip(raw: &Value, tip: &Value, sender: i64) -> Option<Notice> {
         contact,
         user,
         target,
+        text: poke_text(raw, tip).or_else(|| tip_wording(tip)),
         time: seconds(raw),
     })
+}
+
+/// 戳一戳灰条的原文文案（号码占位）。
+///
+/// 模板 `items` 里的 `qq` 项就是双方，换成号码，其余（动作词、后缀）按原文
+/// 顺序拼成「号码 动作 号码 后缀」——和系统消息模板拼出来的那句同形，前端
+/// 再拿号码换成昵称，拼出来和客户端灰条一致。换不出号码、或压根不是模板
+/// 灰条（AIO 操作灰条）、或者连动作词都没有（只剩两个号码没法读）就返回
+/// `None`，由调用方用 `tip_wording` 兜。
+fn poke_text(raw: &Value, tip: &Value) -> Option<String> {
+    let gray = tip
+        .get("jsonGrayTipElement")
+        .filter(|gray| gray.is_object())?;
+    let json: Value = serde_json::from_str(&text(gray.get("jsonStr"))).ok()?;
+    let items = json.get("items")?.as_array()?;
+    let mut parts: Vec<String> = Vec::new();
+    let mut filled = 0;
+    let mut words = 0;
+    for item in items {
+        match text(item.get("type")).as_str() {
+            // 双方：uid 换不出号码就整段放弃，别拼半截号码进去
+            "qq" => {
+                let uin = uid_uin(raw, &text(item.get("uid"))).unwrap_or(0);
+                if uin == 0 {
+                    return None;
+                }
+                parts.push(uin.to_string());
+                filled += 1;
+            }
+            "nor" | "text" | "" => {
+                let word = text(item.get("txt").or_else(|| item.get("text")));
+                if !word.trim().is_empty() {
+                    parts.push(word);
+                    words += 1;
+                }
+            }
+            // img 这类点缀元素没有文案，跳过
+            _ => {}
+        }
+    }
+    (filled >= 2 && words > 0).then(|| parts.join(" "))
 }
 
 /// 戳一戳灰条里的双方 uid（发起, 被戳）。
@@ -379,6 +533,15 @@ fn poke_uids(tip: &Value) -> Option<Vec<String>> {
         .collect();
     // 少于两个 qq 元素就不是一次戳一戳
     (uids.len() >= 2).then_some(uids)
+}
+
+/// 这条灰条是不是戳一戳的形状。
+///
+/// 模板灰条（`subElementType` 17 / `busiId` 1061）与 AIO 操作灰条都在
+/// `poke_from_tip` 的认领范围内。去重拦下时它返回 `None`，但灰条本身仍是
+/// 戳一戳——得靠这个形状判断拦住，免得它再落成一条重复的 `Tip` 消息。
+fn poke_shaped(tip: &Value) -> bool {
+    poke_uids(tip).is_some() || tip.get("aioOpGrayTipElement").is_some_and(Value::is_object)
 }
 
 /// 系统消息里的戳一戳 → 通知。
@@ -408,6 +571,7 @@ fn poke_notice(poke: &sysmsg::Poke) -> Option<Notice> {
         contact,
         user,
         target,
+        text: poke.text.clone(),
         time: poke.time,
     })
 }
@@ -747,6 +911,8 @@ fn element(item: &Value) -> Option<Element> {
                 name: text(file.get("fileName")),
                 url: text_or_none(file.get("filePath")),
                 size: int(file.get("fileSize")).map(|size| size.max(0) as u64),
+                // 收下来的文件只知道它自己，不在哪个文件夹里
+                folder: None,
             })
         }
         4 => {
@@ -935,13 +1101,23 @@ fn scene_of(raw: &Value) -> Scene {
 }
 
 fn contact_of(raw: &Value) -> ContactId {
-    let peer = int(raw.get("peerUin"))
-        .or_else(|| int(raw.get("peerUid")))
-        .unwrap_or(0);
     ContactId {
         scene: scene_of(raw),
-        peer,
+        peer: peer_uin(raw),
     }
+}
+
+/// 记录的会话对端。
+///
+/// 群聊是群号、私聊是好友号码，通常就写在 `peerUin` 里；灰条记录常把它
+/// 写成 `"0"`，只剩 `peerUid`（`u_xxx`），这时按换算表换成号码。群聊的
+/// `peerUid` 有时本身就是群号，数字形态直接能用。
+fn peer_uin(raw: &Value) -> i64 {
+    int(raw.get("peerUin"))
+        .filter(|uin| *uin > 0)
+        .or_else(|| int(raw.get("peerUid")).filter(|uin| *uin > 0))
+        .or_else(|| names::uin(&text(raw.get("peerUid"))))
+        .unwrap_or(0)
 }
 
 /// uid → 号码。
@@ -1053,12 +1229,22 @@ fn take_bytes(value: &Value, out: &mut Vec<u8>) {
     }
 }
 
-/// 消息时刻（内核给毫秒）→ 秒。
+/// 消息时刻 → 秒。
+///
+/// 内核不同版本给的单位不一样：多数是秒（`1797264187`），个别版本给毫秒
+/// （`1797264187000`）。按数量级归一：13 位以上当毫秒除 1000，免得秒又被
+/// 当成毫秒除成 1797263，时间线和排序全乱。
+fn epoch(raw: &Value) -> Option<i64> {
+    let value = int(raw.get("msgTime")).filter(|value| *value > 0)?;
+    Some(if value >= 1_000_000_000_000 {
+        value / 1000
+    } else {
+        value
+    })
+}
+
 fn seconds(raw: &Value) -> i64 {
-    match int(raw.get("msgTime")) {
-        Some(millis) if millis > 0 => millis / 1000,
-        _ => now(),
-    }
+    epoch(raw).unwrap_or_else(now)
 }
 
 fn now() -> i64 {
@@ -1127,6 +1313,32 @@ mod tests {
         assert_eq!(contact.peer, 1_102_415_311);
         assert_eq!(user, 111);
         assert_eq!(target, 222);
+    }
+
+    #[test]
+    fn 重复的戳一戳灰条不再落成提示消息() {
+        names::remember(vec![
+            ("u_poker3".to_string(), 555),
+            ("u_target3".to_string(), 666),
+        ]);
+        let raw = tip_record(
+            2,
+            "1102415311",
+            "1102415311",
+            "u_poker3",
+            json!({
+                "subElementType": "17",
+                "jsonGrayTipElement": {
+                    "busiId": "1061",
+                    "jsonStr": "{\"items\":[{\"type\":\"qq\",\"uid\":\"u_poker3\"},{\"type\":\"img\"},{\"type\":\"nor\",\"txt\":\"戳了戳\"},{\"type\":\"qq\",\"uid\":\"u_target3\"},{\"type\":\"nor\",\"txt\":\"的肩膀\"}]}"
+                },
+            }),
+        );
+        // 第一次：正常上报成通知
+        assert!(matches!(poke(&raw), Notice::Poke { .. }));
+        // 同一次戳一戳又推一遍灰条（系统消息之外的重复推送）：去重拦下后
+        // 不能再落成 `Tip` 消息，否则界面上同一次戳一戳会展示成两行
+        assert!(messages(&raw).is_empty());
     }
 
     #[test]
@@ -1213,6 +1425,7 @@ mod tests {
             contact,
             user,
             target,
+            text,
             ..
         } = poke(&raw)
         else {
@@ -1222,6 +1435,31 @@ mod tests {
         assert_eq!(contact.peer, 1_102_415_311);
         assert_eq!(user, 3_774_177_076);
         assert_eq!(target, 2_794_902_431);
+        // 文案按灰条原文拼，号码占位，前端再换成昵称
+        assert_eq!(text.as_deref(), Some("3774177076 戳了戳 2794902431"));
+    }
+
+    #[test]
+    fn 戳一戳没有模板时用灰条现成文案() {
+        // AIO 操作灰条没有 `jsonGrayTipElement`，文案在 `wording` 里
+        names::remember(vec![
+            ("u_poker2".to_string(), 333),
+            ("u_target2".to_string(), 444),
+        ]);
+        let raw = tip_record(
+            2,
+            "1102415311",
+            "1102415311",
+            "u_poker2",
+            json!({
+                "subElementType": "9",
+                "aioOpGrayTipElement": { "peerUid": "u_target2", "wording": "拍了拍" }
+            }),
+        );
+        let Notice::Poke { text, .. } = poke(&raw) else {
+            panic!("不是戳一戳");
+        };
+        assert_eq!(text.as_deref(), Some("拍了拍"));
     }
 
     #[test]
@@ -1292,5 +1530,77 @@ mod tests {
         };
         assert_eq!(user, 333);
         assert_eq!(target, 333);
+    }
+
+    #[test]
+    fn 历史里的戳一戳灰条拼出双方() {
+        names::remember(vec![
+            ("u_hist_poker".to_string(), 7_774_177_076),
+            ("u_hist_target".to_string(), 6_794_902_431),
+        ]);
+        let raw = tip_record(
+            2,
+            "1102415311",
+            "1102415311",
+            "u_unknown",
+            json!({
+                "subElementType": "17",
+                "jsonGrayTipElement": {
+                    "busiId": "1061",
+                    "jsonStr": "{\"items\":[{\"type\":\"qq\",\"uid\":\"u_hist_poker\"},{\"type\":\"img\"},{\"type\":\"nor\",\"txt\":\"拍了拍\"},{\"type\":\"qq\",\"uid\":\"u_hist_target\"},{\"type\":\"nor\",\"txt\":\"的瞧你我啊\"}]}"
+                },
+            }),
+        );
+        let list = plain_messages(&[raw.clone()]);
+        let Element::Tip { text, brief } = &list[0].elements[0] else {
+            panic!("历史里的灰条应该落成一条系统提示");
+        };
+        // 和实时通知同形：号码占位，前端再换成昵称
+        assert_eq!(text, "7774177076 拍了拍 6794902431 的瞧你我啊");
+        // 列表预览用不带号码的短句
+        assert_eq!(brief.as_deref(), Some("拍了拍的瞧你我啊"));
+        // 回看历史不是新的戳：不能占掉去重名额，实时那条还得报
+        assert!(matches!(poke(&raw), Notice::Poke { .. }));
+    }
+
+    #[test]
+    fn 历史里的aio戳一戳补上发起者号码() {
+        names::remember(vec![
+            ("u_hist_aio_poker".to_string(), 5_000_000_001),
+            ("u_hist_aio_target".to_string(), 5_000_000_002),
+        ]);
+        let raw = tip_record(
+            2,
+            "1102415311",
+            "1102415311",
+            "u_hist_aio_poker",
+            json!({
+                "subElementType": "9",
+                "aioOpGrayTipElement": { "peerUid": "u_hist_aio_target", "wording": "拍了拍" }
+            }),
+        );
+        let list = plain_messages(&[raw]);
+        let Element::Tip { text, brief } = &list[0].elements[0] else {
+            panic!("历史里的灰条应该落成一条系统提示");
+        };
+        assert_eq!(text, "5000000001 拍了拍");
+        assert_eq!(brief.as_deref(), Some("拍了拍"));
+    }
+
+    #[test]
+    fn 历史里的其他灰条照旧显示措辞() {
+        let raw = tip_record(
+            2,
+            "1102415311",
+            "1102415311",
+            "u_talker",
+            json!({ "subElementType": "1", "revokeElement": { "wording": "张三撤回了一条消息" } }),
+        );
+        let list = plain_messages(&[raw]);
+        let Element::Tip { text, brief } = &list[0].elements[0] else {
+            panic!("历史里的灰条应该落成一条系统提示");
+        };
+        assert_eq!(text, "张三撤回了一条消息");
+        assert_eq!(*brief, None);
     }
 }

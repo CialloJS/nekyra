@@ -4,6 +4,7 @@
 // 实时事件从 `live` 上收，不在这一层再开一条流。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ImagePlus, Paperclip, Smile } from 'lucide-react'
 import { api, live } from './api'
 import { groupAvatar, userAvatar, userAvatarFallback } from './avatar'
 import {
@@ -27,6 +28,26 @@ import type {
   NoticeData,
   Scene,
 } from './types'
+
+/** 表情面板里的常用表情：够日常聊天用，不做全集（QQ 原生表情走 OneBot 的 face 元素，这里只放字符表情）。 */
+const EMOJIS = [
+  '😀', '😁', '😂', '🤣', '😊', '😇', '🙂', '😉',
+  '😍', '🥰', '😘', '😜', '😎', '🤩', '🥳', '😏',
+  '😒', '😞', '😔', '😟', '😣', '😫', '😩', '🥺',
+  '😢', '😭', '😤', '😠', '😡', '🤯', '😳', '🥵',
+  '🥶', '😱', '😨', '😰', '😥', '😓', '🤗', '🤔',
+  '🤭', '🤫', '😶', '😐', '😑', '🙄', '😯', '😮',
+  '😲', '🥱', '😴', '😪', '🤤', '😵', '🤐', '🤢',
+  '🤮', '🤧', '😷', '🤒', '🤕', '🤑', '🤠', '😈',
+  '🤡', '💩', '👻', '💀', '👽', '🤖', '🙈', '🙉',
+  '🙊', '👋', '🤚', '✋', '👌', '✌️', '🤞', '🤝',
+  '👍', '👎', '👏', '🙌', '🙏', '💪', '❤️', '🧡',
+  '💛', '💚', '💙', '💜', '💔', '💯', '💥', '🎉',
+  '🎊', '🎈', '🔥', '✨', '⭐', '🌙', '☀️', '🌈',
+  '⚡', '❄️', '🌊', '🍎', '🍉', '🍊', '🍋', '🍇',
+  '🍓', '🍑', '🍒', '🥝', '🍔', '🍟', '🍕', '🍿',
+  '🍰', '🎂', '🍫', '🍬', '🍦', '☕', '🍵', '🍺',
+]
 
 interface Props {
   selfId: number
@@ -69,9 +90,25 @@ export default function MainPage({ selfId, account }: Props) {
   const [chatsReady, setChatsReady] = useState(false)
   const [contactsReady, setContactsReady] = useState(false)
   const [timelineReady, setTimelineReady] = useState(false)
+  // 输入区底部工具键：表情面板开关、上传发送中
+  const [emojiOpen, setEmojiOpen] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  // 戳一戳进行中：防连点
+  const [poking, setPoking] = useState(false)
+  const imageInputRef = useRef<HTMLInputElement | null>(null)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const activeRef = useRef<ContactId | null>(null)
   activeRef.current = active
+  // 昵称解析要在 live.on 的回调里用，而回调只注册一次：必须读 ref 才拿得到最新数据
+  const contactsRef = useRef(contacts)
+  contactsRef.current = contacts
+  const accountRef = useRef(account)
+  accountRef.current = account
+  const timelineRef = useRef(timeline)
+  timelineRef.current = timeline
+  const chatsDataRef = useRef(chats)
+  chatsDataRef.current = chats
   const bottomRef = useRef<HTMLDivElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
@@ -88,11 +125,14 @@ export default function MainPage({ selfId, account }: Props) {
   const [noMoreChats, setNoMoreChats] = useState(false)
   // 同步的防重入标记，见 loadMoreChats
   const loadingMoreChatsRef = useRef(false)
-  // 会话右键菜单（置顶 / 取消置顶）
+  // 右键菜单，两种来源共用一个状态（关闭逻辑也只有一份）：
+  // - 会话行的置顶菜单：带 top，没有 user
+  // - 消息头像的戳一戳菜单：带 user（要戳的人），没有 top
   const [ctxMenu, setCtxMenu] = useState<{
     scene: Scene
     peer: number
-    top: boolean
+    top?: boolean
+    user?: number
     x: number
     y: number
   } | null>(null)
@@ -109,6 +149,27 @@ export default function MainPage({ selfId, account }: Props) {
       return found.remark?.trim() || found.name || String(contact.peer)
     },
     [contacts],
+  )
+
+  /** 号码 → 显示名：自己用登录昵称，好友优先备注，再退到会话名/时间线昵称/号码。 */
+  const nameOfUin = useCallback(
+    (uin: number | undefined) => {
+      if (!uin) return ''
+      if (uin === selfId || uin === accountRef.current?.uin) {
+        return accountRef.current?.nickname?.trim() || '我'
+      }
+      const found = contactsRef.current.friends.find((item) => item.id.peer === uin)
+      if (found) return found.remark?.trim() || found.name || String(uin)
+      const row = chatsDataRef.current.find((item) => item.scene === 'private' && item.peer === uin)
+      if (row?.name && row.name !== String(uin)) return row.name
+      for (const entry of timelineRef.current) {
+        if (entry.kind === 'message' && entry.data.sender === uin && entry.data.nickname) {
+          return entry.data.nickname
+        }
+      }
+      return String(uin)
+    },
+    [selfId],
   )
 
   /**
@@ -132,7 +193,11 @@ export default function MainPage({ selfId, account }: Props) {
       ...messages.map((data) => ({ kind: 'message' as const, data })),
       ...prev.filter((entry) => entry.kind === 'notice'),
     ]
-    const stamp = (entry: Entry) => (entry.kind === 'message' ? entry.data.time : entry.time)
+    // 秒和毫秒可能混在一起（灰条通知是秒，个别消息是毫秒），比较前先归一
+    const stamp = (entry: Entry) => {
+      const value = entry.kind === 'message' ? entry.data.time : entry.time
+      return value && value < 1e12 ? value * 1000 : value
+    }
     return rows.sort((left, right) => stamp(left) - stamp(right))
   }, [])
 
@@ -260,7 +325,7 @@ export default function MainPage({ selfId, account }: Props) {
         }
         setTimeline((prev) => [
           ...prev,
-          { kind: 'notice', text: noticeText(notice), time: notice.time ?? 0 },
+          { kind: 'notice', text: noticeText(notice, nameOfUin, selfId), time: notice.time ?? 0 },
         ])
         return
       }
@@ -269,7 +334,7 @@ export default function MainPage({ selfId, account }: Props) {
         setContactsReady(true)
       }
     })
-  }, [nameOf, merge])
+  }, [nameOf, nameOfUin, merge])
 
   // ---- 打开会话 ----
   useEffect(() => {
@@ -559,6 +624,47 @@ export default function MainPage({ selfId, account }: Props) {
     } finally {
       setSending(false)
     }
+  }
+
+  // 选了图片或文件：先传到后端临时目录，拿回来的路径当元素发出去
+  const sendFile = async (picked: File | null, kind: 'image' | 'file') => {
+    if (!picked || !active || uploading) return
+    setUploading(true)
+    setError('')
+    try {
+      const uploaded = await api.upload(picked)
+      const elements =
+        kind === 'image'
+          ? [{ type: 'image', file: uploaded.path, summary: uploaded.name }]
+          : [{ type: 'file', name: uploaded.name, url: uploaded.path, size: uploaded.size }]
+      await api.sendElements(active.scene, active.peer, elements)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  // 戳一戳：从头像右键菜单进来，user 就是要戳的那个人
+  const pokeUser = async (scene: Scene, peer: number, user: number) => {
+    if (poking) return
+    setPoking(true)
+    try {
+      await api.poke(scene, peer, user)
+      setError('')
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setPoking(false)
+    }
+  }
+
+  /** 头像菜单里的「戳一戳」：从菜单上取目标，收起菜单再发。 */
+  const pokeFromMenu = async () => {
+    if (!ctxMenu || ctxMenu.user === undefined) return
+    const { scene, peer, user } = ctxMenu
+    setCtxMenu(null)
+    await pokeUser(scene, peer, user)
   }
 
   const openContact = (contact: Contact) => {
@@ -937,7 +1043,7 @@ export default function MainPage({ selfId, account }: Props) {
                 if (only && only.type === 'tip') {
                   return (
                     <div className="notice" key={message.id}>
-                      {only.text}
+                      {tipText(only.text, selfId, nameOfUin)}
                     </div>
                   )
                 }
@@ -954,12 +1060,27 @@ export default function MainPage({ selfId, account }: Props) {
                     <div className={`msg${message.outgoing ? ' self' : ''}`}>
                       {/* 气泡边上永远是「发消息这个人」的头像：群里也一样，用的是
                           成员自己的号码。群头像是另一套接口（群号在路径里），
-                          拿成员号码去查只会查到一张不相干的图。 */}
-                      <Avatar
-                        name={message.nickname || String(message.sender)}
-                        peer={message.sender}
-                        group={false}
-                      />
+                          拿成员号码去查只会查到一张不相干的图。
+                          右键头像 = 戳一戳（对齐 QQNT）；自己发的消息不用戳。 */}
+                      <div
+                        onContextMenu={(event) => {
+                          if (message.outgoing || !active) return
+                          event.preventDefault()
+                          setCtxMenu({
+                            scene: active.scene,
+                            peer: active.peer,
+                            user: message.sender,
+                            x: event.clientX,
+                            y: event.clientY,
+                          })
+                        }}
+                      >
+                        <Avatar
+                          name={message.nickname || String(message.sender)}
+                          peer={message.sender}
+                          group={false}
+                        />
+                      </div>
                       <div className="msg-body">
                         {!message.outgoing && active.scene === 'group' && (
                           <span className="msg-name">{message.nickname || message.sender}</span>
@@ -981,8 +1102,55 @@ export default function MainPage({ selfId, account }: Props) {
 
             <div className="composer">
               <div className="composer-tools">
+                <button
+                  type="button"
+                  className="tool-btn"
+                  title="表情"
+                  aria-label="表情"
+                  onClick={() => setEmojiOpen((open) => !open)}
+                >
+                  <Smile size={17} strokeWidth={1.7} />
+                </button>
+                <button
+                  type="button"
+                  className="tool-btn"
+                  title="发送图片"
+                  aria-label="发送图片"
+                  disabled={!active || uploading}
+                  onClick={() => imageInputRef.current?.click()}
+                >
+                  <ImagePlus size={17} strokeWidth={1.7} />
+                </button>
+                <button
+                  type="button"
+                  className="tool-btn"
+                  title="发送文件"
+                  aria-label="发送文件"
+                  disabled={!active || uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Paperclip size={17} strokeWidth={1.7} />
+                </button>
+                {uploading && <span className="hint">上传中…</span>}
                 <span className="hint">{error}</span>
               </div>
+              {emojiOpen && (
+                <div className="emoji-panel">
+                  {EMOJIS.map((emoji) => (
+                    <button
+                      type="button"
+                      className="emoji-cell"
+                      key={emoji}
+                      onClick={() => {
+                        setDraft((prev) => prev + emoji)
+                        setEmojiOpen(false)
+                      }}
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              )}
               <textarea
                 className="composer-input"
                 placeholder={`发消息给 ${title}`}
@@ -1001,6 +1169,28 @@ export default function MainPage({ selfId, account }: Props) {
                   发送
                 </button>
               </div>
+              {/* 选中的文件先传到后端，再当消息元素发出去 */}
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={(event) => {
+                  const picked = event.target.files?.[0] ?? null
+                  event.target.value = ''
+                  void sendFile(picked, 'image')
+                }}
+              />
+              <input
+                ref={fileInputRef}
+                type="file"
+                style={{ display: 'none' }}
+                onChange={(event) => {
+                  const picked = event.target.files?.[0] ?? null
+                  event.target.value = ''
+                  void sendFile(picked, 'file')
+                }}
+              />
             </div>
           </>
         ) : (
@@ -1010,12 +1200,18 @@ export default function MainPage({ selfId, account }: Props) {
         )}
       </section>
 
-      {/* 会话右键菜单：置顶 / 取消置顶 */}
+      {/* 右键菜单：消息头像上是「戳一戳」，会话行上是置顶开关 */}
       {ctxMenu && (
         <div className="ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }}>
-          <button className="ctx-item" onClick={() => void toggleTop()}>
-            {ctxMenu.top ? '取消置顶' : '置顶'}
-          </button>
+          {ctxMenu.user !== undefined ? (
+            <button className="ctx-item" disabled={poking} onClick={() => void pokeFromMenu()}>
+              戳一戳
+            </button>
+          ) : (
+            <button className="ctx-item" onClick={() => void toggleTop()}>
+              {ctxMenu.top ? '取消置顶' : '置顶'}
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -1239,8 +1435,34 @@ function renderElement(element: Element) {
   }
 }
 
-function noticeText(notice: NoticeData): string {
-  const user = notice.user ?? ''
+/**
+ * 灰条里的号码占位换成昵称。
+ *
+ * 戳一戳（拍一拍）的灰条原文里双方写的是号码：前端有联系人表，换成昵称、
+ * 自己换成「你」，历史里那条灰条就和实时通知显示得一样。认不出来的号码
+ * 保持原样——宁可留着号码，也别把话吃没了。
+ */
+function tipText(
+  text: string,
+  selfId: number,
+  name: (uin: number | undefined) => string,
+): string {
+  return text.replace(/(?<!\d)\d{5,}(?!\d)/g, (digits) => {
+    const uin = Number(digits)
+    if (uin === selfId) return '你'
+    const label = name(uin)
+    return label && label !== digits ? label : digits
+  })
+}
+
+function noticeText(
+  notice: NoticeData,
+  name: (uin: number | undefined) => string,
+  selfId: number,
+): string {
+  // 自己发起的事客户端灰条里显示「你」，这里保持一致
+  const user = notice.user ? (notice.user === selfId ? '你' : name(notice.user)) : ''
+  const operator = notice.operator ? name(notice.operator) : user
   switch (notice.kind) {
     case 'group_increase':
       return `${user} 加入了群聊`
@@ -1251,11 +1473,32 @@ function noticeText(notice: NoticeData): string {
     case 'group_ban':
       return notice.duration ? `${user} 被禁言 ${notice.duration} 秒` : `${user} 被解除禁言`
     case 'group_recall':
-      return `${notice.operator ?? user} 撤回了一条消息`
+      return `${operator} 撤回了一条消息`
     case 'friend_recall':
       return '对方撤回了一条消息'
-    case 'poke':
-      return notice.target ? `${user} 拍了拍 ${notice.target}` : `${user} 拍了拍你`
+    case 'poke': {
+      // 文案用后端带来的灰条原文（号码占位）：把号码换成昵称、自己换成「你」，
+      // 展示效果就和客户端一致；原文里只有动作词没有号码时，把发起人补在前头
+      const raw = notice.text?.trim()
+      if (raw) {
+        const label = (uin: number | undefined) => (uin ? (uin === selfId ? '你' : name(uin)) : '')
+        // 只替换独立成段的号码：前后都不是数字，免得误伤昵称里的数字
+        const swap = (text: string, uin: number, to: string) =>
+          text.replace(new RegExp(`(?<!\\d)${uin}(?!\\d)`, 'g'), to)
+        let out = notice.user ? swap(raw, notice.user, label(notice.user)) : raw
+        if (notice.target && notice.target !== notice.user) {
+          out = swap(out, notice.target, label(notice.target))
+        }
+        // 原文里没带号码（灰条只给了动作词）时补上发起人，别让人看不出是谁戳的
+        if (notice.user && !/\d/.test(raw)) out = `${label(notice.user)} ${out}`
+        return out
+      }
+      // 后端确实没给原文（旧进程或模板缺字段）才退到这一句，只说清「谁戳了谁」
+      const target = notice.target ? (notice.target === selfId ? '你' : name(notice.target)) : ''
+      if (!target) return `${user} 戳了戳你`
+      if (notice.user && notice.user === notice.target) return `${user} 戳了戳自己`
+      return `${user} 戳了戳 ${target}`
+    }
     case 'friend_add':
       return `${user} 成了你的新好友`
     case 'offline_file':

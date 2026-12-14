@@ -73,6 +73,9 @@ pub enum Notice {
         contact: ContactId,
         user: Uin,
         target: Uin,
+        /// 灰条原文（号码占位）：「3774177076 戳了戳 2794902431」这样的
+        /// 客户端文案，号码留给展示端换成昵称；系统消息里没有就为 `None`
+        text: Option<String>,
         time: i64,
     },
     /// 通过好友验证

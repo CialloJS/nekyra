@@ -24,6 +24,12 @@ type Reply = std::result::Result<Value, String>;
 /// 桥离开多久算掉线：重连间隔是 1 秒，抖动几拍不算。
 const OFFLINE: Duration = Duration::from_secs(30);
 
+/// 桥说「会话还没初始化」时用的那句话，用来认出 `Error::NotReady`。
+///
+/// 这是跟 `crates/proton/src/bridge.rs` 的 `NOT_READY` 对好的同一句约定：
+/// proton 是注入客户端的独立模块，两个 crate 不共享常量，改一边要同步改另一边。
+const NOT_READY: &str = "客户端还没就绪";
+
 /// 心跳多久看一次。
 const BEAT: Duration = Duration::from_secs(15);
 
@@ -31,7 +37,11 @@ pub struct Channel {
     /// 当前写入端连同连接序号：新连接接管，旧连接断开时不能把新连接清掉
     writer: Mutex<Option<(u64, OwnedWriteHalf)>>,
     next_conn: AtomicU64,
-    pending: Mutex<HashMap<u64, oneshot::Sender<Reply>>>,
+    /// 还没兑现的请求：id → 等结果的那一头。
+    ///
+    /// 用普通锁而不是异步锁：摘等待位是个同步动作，要在 `Drop` 里做
+    /// （见 `Waiting`），而 `Drop` 里没法 `.await`。
+    pending: StdMutex<HashMap<u64, oneshot::Sender<Reply>>>,
     events: broadcast::Sender<Value>,
     hello: broadcast::Sender<Value>,
     handshake: StdMutex<Option<Value>>,
@@ -54,7 +64,7 @@ impl Channel {
         let channel = Arc::new(Self {
             writer: Mutex::new(None),
             next_conn: AtomicU64::new(1),
-            pending: Mutex::new(HashMap::new()),
+            pending: StdMutex::new(HashMap::new()),
             events,
             hello,
             handshake: StdMutex::new(None),
@@ -205,7 +215,8 @@ impl Channel {
                 let Some(id) = value.get("id").and_then(Value::as_u64) else {
                     return;
                 };
-                let Some(sender) = self.pending.lock().await.remove(&id) else {
+                let Some(sender) = self.pending.lock().unwrap().remove(&id) else {
+                    tracing::debug!(id, "通道兑现报文：没有等待者，丢弃");
                     return;
                 };
                 let reply = match value.get("error").and_then(Value::as_str) {
@@ -234,7 +245,8 @@ impl Channel {
                 {
                     return;
                 }
-                let Some(sender) = self.pending.lock().await.remove(&id) else {
+                let Some(sender) = self.pending.lock().unwrap().remove(&id) else {
+                    tracing::debug!(id, ok, "通道应答：没有等待者，丢弃");
                     return;
                 };
                 let reply = if ok {
@@ -296,13 +308,14 @@ impl Channel {
     pub async fn request(&self, action: &str, args: Value) -> Result<Value> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = oneshot::channel();
-        self.pending.lock().await.insert(id, sender);
+        self.pending.lock().unwrap().insert(id, sender);
+        // 调用方可能半路不等了（比如改等事件确认）：守卫一掉就把等待位摘掉
+        let _waiting = Waiting { channel: self, id };
 
         let payload = json!({ "id": id, "action": action, "args": args });
         {
             let mut guard = self.writer.lock().await;
             let Some((_, writer)) = guard.as_mut() else {
-                self.pending.lock().await.remove(&id);
                 return Err(Error::Qqnt("客户端桥未连接".into()));
             };
             writer
@@ -317,10 +330,11 @@ impl Channel {
 
         match tokio::time::timeout(Duration::from_secs(30), receiver).await {
             Ok(Ok(Ok(data))) => Ok(data),
+            Ok(Ok(Err(error))) if error.contains(NOT_READY) => Err(Error::NotReady(error)),
             Ok(Ok(Err(error))) => Err(Error::Protocol(error)),
             Ok(Err(_)) => Err(Error::Qqnt("通道已关闭".into())),
             Err(_) => {
-                self.pending.lock().await.remove(&id);
+                tracing::debug!(id, action, "通道请求超时");
                 Err(Error::Qqnt(format!("动作 {action} 超时")))
             }
         }
@@ -328,6 +342,18 @@ impl Channel {
 
     pub fn events(&self) -> broadcast::Receiver<Value> {
         self.events.subscribe()
+    }
+}
+
+/// 一个还在等的请求位。掉的时候自己摘掉，省得调用方放弃了它还留在表里。
+struct Waiting<'a> {
+    channel: &'a Channel,
+    id: u64,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.channel.pending.lock().unwrap().remove(&self.id);
     }
 }
 

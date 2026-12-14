@@ -155,6 +155,39 @@ pub trait QqntApi: Send + Sync {
     /// 退群（`set_group_leave`）：`dismiss` 解散，仅群主可用。
     async fn leave_group(&self, group: Uin, dismiss: bool) -> Result<()>;
 
+    /// 设/取消管理员（`set_group_admin`）。
+    async fn set_group_admin(&self, group: Uin, user: Uin, enable: bool) -> Result<()>;
+
+    /// 群头像（`set_group_portrait`）：`file` 是本地路径。
+    async fn set_group_portrait(&self, group: Uin, file: &str) -> Result<()>;
+
+    /// 群精华消息（`get_essence_msg_list`）：返回 `(消息, msgRandom)`。
+    ///
+    /// `msgRandom` 是内核定位精华要用的随机数，NapCat 的响应里有 `msg_random`，
+    /// 协议层直接带出去。
+    async fn essence_list(&self, group: Uin) -> Result<Vec<(Message, i64)>>;
+
+    /// 设为精华（`set_essence_msg`）。
+    async fn set_essence(&self, message_id: &str) -> Result<()>;
+
+    /// 移除精华（`delete_essence_msg`）。
+    async fn delete_essence(&self, message_id: &str) -> Result<()>;
+
+    /// 群根目录文件（`get_group_root_files`）：原样回执，字段由协议层挑。
+    async fn group_root_files(&self, group: Uin, count: u32) -> Result<serde_json::Value>;
+
+    /// 群某文件夹下的文件（`get_group_files_by_folder`）。
+    async fn group_files(&self, group: Uin, folder: &str, count: u32) -> Result<serde_json::Value>;
+
+    /// 群文件系统信息（`get_group_file_system_info`）。
+    async fn group_file_system(&self, group: Uin) -> Result<serde_json::Value>;
+
+    /// 删群文件（`delete_group_file`）。
+    async fn delete_group_file(&self, group: Uin, file_id: &str) -> Result<serde_json::Value>;
+
+    /// 建群文件夹（`create_group_file_folder`）。
+    async fn create_group_folder(&self, group: Uin, name: &str) -> Result<serde_json::Value>;
+
     /// 资料点赞（`send_like`）。
     async fn send_like(&self, user: Uin, count: u32) -> Result<()>;
 
@@ -175,6 +208,27 @@ pub trait QqntApi: Send + Sync {
 
     /// 消息表情表态（`set_msg_emoji_like`）：`set` 为假表示取消。
     async fn set_emoji_like(&self, message_id: &str, emoji_id: &str, set: bool) -> Result<()>;
+
+    /// 修改自身资料（`set_qq_profile`）：空串表示该项不改。
+    async fn set_profile(&self, nickname: &str, personal_note: &str, sex: &str) -> Result<()>;
+
+    /// 修改头像（`set_qq_avatar`）：`file` 是本地路径。
+    async fn set_avatar(&self, file: &str) -> Result<()>;
+
+    /// 在线客户端（`get_online_clients`）。
+    async fn online_clients(&self) -> Result<serde_json::Value>;
+
+    /// 删除好友（`delete_friend`）。
+    async fn delete_friend(&self, user: Uin) -> Result<()>;
+
+    /// 把文件下载到本地（`download_file`）：`url` 是直链，返回落盘路径。
+    async fn download_file(&self, url: &str, name: &str) -> Result<String>;
+
+    /// 网页 Cookie（`get_cookies`）。
+    async fn cookies(&self, domain: &str) -> Result<serde_json::Value>;
+
+    /// bkn（`get_csrf_token`）。
+    async fn csrf_token(&self, domain: &str) -> Result<i64>;
 
     /// 内核通道当前是否连着。
     ///

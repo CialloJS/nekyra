@@ -152,7 +152,7 @@ fn download(url: &str, kind: Kind) -> Result<Vec<u8>> {
 /// ring 后端没有后量子算法，官方标了 deprecated；这里只做普通 HTTPS 下载，
 /// 没有后量子需求，继续用它（换成 aws-lc 会拖进 cmake，交叉编译更麻烦）。
 #[allow(deprecated)]
-fn install_crypto() {
+pub(crate) fn install_crypto() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();

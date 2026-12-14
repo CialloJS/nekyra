@@ -82,7 +82,7 @@ export type Element =
   | { type: 'forward'; id?: string | null; nodes?: unknown[] }
   | { type: 'anonymous'; ignore?: boolean }
   /** 系统提示（撤回、入群、拍一拍…）：一条居中的灰字，不是气泡 */
-  | { type: 'tip'; text: string }
+  | { type: 'tip'; text: string; brief?: string }
 
 /** 登录页要显示的状态。 */
 export interface LoginSnapshot {
@@ -147,6 +147,8 @@ export interface NoticeData {
   peer?: number
   user?: number
   target?: number
+  /** 戳一戳的灰条原文（号码占位），展示时把号码换成昵称 */
+  text?: string | null
   operator?: number
   duration?: number
   set?: boolean

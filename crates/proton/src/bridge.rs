@@ -593,6 +593,17 @@ fn fetch(env: Env, args: &Json, id: &Json) -> Result<Json, String> {
     let owner = resolve(env, root_value(env, name)?, &path)?;
     let call =
         value::named_any(env, owner, trigger).ok_or_else(|| format!("客户端没有 {trigger}"))?;
+    // 监听挂在哪：默认跟触发方法同一个对象。群文件这类事件挂在消息服务的
+    // 监听上、触发却在富媒体服务上，所以允许用 `attach_path` 单独指定。
+    let attach_path = match args.get("attach_path") {
+        Some(given) => strings(Some(given)),
+        None => path.clone(),
+    };
+    let listener_owner = if attach_path == path {
+        owner
+    } else {
+        resolve(env, root_value(env, name)?, &attach_path)?
+    };
 
     let api = napi::api().ok_or("N-API 未就绪")?;
     let key = CString::new(event).map_err(|e| e.to_string())?;
@@ -610,9 +621,9 @@ fn fetch(env: Env, args: &Json, id: &Json) -> Result<Json, String> {
     unsafe { (api.set_named_property)(env, listener, key.as_ptr(), callback) };
     attach(
         env,
-        owner,
+        listener_owner,
         add,
-        format!("{name}/{}/{event}", path.join("/")),
+        format!("{name}/{}/{event}", attach_path.join("/")),
         listener,
     )?;
 
@@ -1141,6 +1152,13 @@ fn forget_roots() {
     CACHE.with(|cache| cache.borrow_mut().clear());
 }
 
+/// 会话还没初始化时回给宿主的话。
+///
+/// 宿主那边按这句话认「客户端还在登录」，会等一会儿再问 ——
+/// `crates/qqnt/src/bridge.rs` 的 `NOT_READY` 是同一句约定：两个 crate 互不依赖
+/// （proton 是注入客户端的独立模块），改这里要同步改那边。
+const NOT_READY: &str = "客户端还没就绪：会话还没初始化";
+
 /// 根对象：从 `boot.json` 里读「哪个模块、哪个类、怎么拿实例」，拿到就缓存。
 ///
 /// 标了 `pick` 的根（会话）不能按配置顺序取第一个非空的：内核里同时躺着好几个
@@ -1148,17 +1166,24 @@ fn forget_roots() {
 /// 消息（消息服务是内核级的），但最近会话服务里连消息服务都是空指针，回执就是
 /// `msg service is nullptr`，会话列表永远拉不到。所以这种根要试出活的再用。
 fn root_value(env: Env, name: &str) -> Result<Value, String> {
-    if let Some(reference) = CACHE.with(|cache| cache.borrow().get(name).copied()) {
-        if let Some(value) = reference_value(env, reference) {
-            return Ok(value);
-        }
-    }
-
     let boot = BOOT.get().ok_or("桥配置没加载")?;
     let spec = boot
         .roots
         .get(name)
         .ok_or_else(|| format!("未配置的根: {name}"))?;
+
+    if let Some(reference) = CACHE.with(|cache| cache.borrow().get(name).copied()) {
+        if let Some(value) = reference_value(env, reference) {
+            // 缓存里的会话可能已经失效：客户端每登录一次就往后排一个会话，旧的那个
+            // 上消息服务成了空指针。这种会话问什么都只会得到「客户端没有
+            // getBuddyList」这种看不懂的话，不如重新挑一个活的。
+            if !spec.pick || service(env, value, "getMsgService").is_some() {
+                return Ok(value);
+            }
+            forget_roots();
+        }
+    }
+
     let module = require(env, &format!("{}/{}", boot.dir.display(), spec.module))?;
     let factory = value::named_any(env, module, &spec.factory)
         .ok_or_else(|| format!("模块里没有 {}", spec.factory))?;
@@ -1183,7 +1208,14 @@ fn root_value(env: Env, name: &str) -> Result<Value, String> {
                 &format!("还没有可用的会话（{name}），先按配置顺序取一个"),
             );
         }
-        return attempt(env, factory, spec, name);
+        let fallback = attempt(env, factory, spec, name)?;
+        // 连消息服务都还没有的会话就是还没初始化：拿它去问只会得到
+        // 「客户端没有 getBuddyList」这种看不懂的话，看不出是「还没登录好」。
+        // 直接回一句「还没就绪」，宿主见到会等一会儿再来问（见 NOT_READY）。
+        if service(env, fallback, "getMsgService").is_none() {
+            return Err(NOT_READY.to_string());
+        }
+        return Ok(fallback);
     }
 
     let found = attempt(env, factory, spec, name)?;

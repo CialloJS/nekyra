@@ -88,12 +88,13 @@ pub fn notice(notice: &Notice) -> Value {
             contact: at,
             user,
             target,
+            text,
             time,
         } => {
             let (scene, peer) = contact(*at);
             json!({
                 "kind": "poke", "scene": scene, "peer": peer,
-                "user": user, "target": target, "time": time,
+                "user": user, "target": target, "text": text, "time": time,
             })
         }
         Notice::FriendAdd { user, time } => json!({

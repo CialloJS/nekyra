@@ -1539,9 +1539,71 @@
 /* ---------- 输入区 ---------- */
 
 .composer {
+  position: relative;
   flex: none;
   border-top: 1px solid var(--divider_standard);
   padding: 8px 16px 12px;
+}
+
+/* 输入区底部工具键：表情 / 图片 / 文件 / 戳一戳 */
+.tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--border-radius-s);
+  background: transparent;
+  color: var(--icon_secondary);
+  cursor: pointer;
+}
+
+.tool-btn:hover:not(:disabled) {
+  background: var(--bg_bottom_standard);
+  color: var(--text_primary);
+}
+
+.tool-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* 表情面板：贴在输入区上方的一块小网格 */
+.emoji-panel {
+  position: absolute;
+  left: 16px;
+  bottom: calc(100% - 4px);
+  z-index: 20;
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 2px;
+  width: 288px;
+  max-height: 200px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border_standard);
+  border-radius: var(--border-radius-l);
+  background: var(--bg_top_light);
+  box-shadow: var(--shadow_flyout);
+}
+
+.emoji-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--border-radius-s);
+  background: transparent;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.emoji-cell:hover {
+  background: var(--bg_bottom_standard);
 }
 
 .composer-tools {

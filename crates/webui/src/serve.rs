@@ -85,6 +85,12 @@ pub async fn serve(
         .route("/api/chats/history", post(routes::pull_history))
         .route("/api/chats/{scene}/{peer}", get(routes::history))
         .route("/api/messages", post(routes::send))
+        // 上传放宽体积限制：图片和文件都比接口默认的 2MB 大得多
+        .route(
+            "/api/upload",
+            post(routes::upload).layer(axum::extract::DefaultBodyLimit::max(128 * 1024 * 1024)),
+        )
+        .route("/api/poke", post(routes::poke))
         .route("/api/events", get(routes::events))
         // 控制台：总览 / 节点配置 / 日志 / 系统设置 / 调试
         .route("/api/console/overview", get(crate::console::overview))

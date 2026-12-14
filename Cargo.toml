@@ -43,7 +43,7 @@ nekyra-server = { path = "crates/server" }
 nekyra-webui = { path = "crates/webui" }
 
 async-trait = "0.1"
-axum = { version = "0.8", features = ["ws"] }
+axum = { version = "0.8", features = ["ws", "multipart"] }
 futures-util = "0.3"
 qr2term = "0.3"
 # HTTP 上报（OneBot 作为 HTTP 客户端推事件）用的轻量客户端：只要 rustls，

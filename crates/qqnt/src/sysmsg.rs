@@ -23,7 +23,7 @@ enum Field<'a> {
 }
 
 /// 系统消息里认出来的一次戳一戳。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Poke {
     /// 谁戳的
     pub from: u64,
@@ -33,6 +33,9 @@ pub struct Poke {
     pub group: Option<u64>,
     /// 这条消息的接收者（就是自己）：私聊靠它判断对端是谁
     pub me: Option<u64>,
+    /// 灰条文案（号码占位）：动作词与后缀都在模板里现成，拼出来就是
+    /// 客户端灰条那句；模板缺失时为 `None`
+    pub text: Option<String>,
     /// 秒级时间戳
     pub time: i64,
 }
@@ -84,11 +87,20 @@ pub fn poke(bytes: &[u8]) -> Option<Poke> {
         tracing::debug!("群戳一戳缺群号，先不报");
         return None;
     }
+    // 灰条文案：动作词（「拍了拍」「戳了戳」）与后缀都是模板里现成的，
+    // 拼成「发起 动作 接收 后缀」，号码占位，展示端再换成昵称
+    let action = template.get("action_str").filter(|word| !word.is_empty());
+    let suffix = template.get("suffix_str").filter(|word| !word.is_empty());
+    let text = action.map(|action| match suffix {
+        Some(suffix) => format!("{from} {action} {to} {suffix}"),
+        None => format!("{from} {action} {to}"),
+    });
     Some(Poke {
         from,
         to,
         group,
         me,
+        text,
         time,
     })
 }

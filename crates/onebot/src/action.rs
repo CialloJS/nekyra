@@ -1,13 +1,23 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use nekyra_core::{
-    Contact, ContactId, Error, ForwardNode, QqntApi, Result, Scene, Sender, int, text,
+    Contact, ContactId, Element, Error, ForwardNode, QqntApi, Result, Scene, Sender, int, text,
 };
 
 use crate::convert::{self, Format, parse_forward, parse_message};
+
+/// 客户端还没就绪时最多等多久。
+///
+/// 登录一般几秒就完，给足余量；又不能长到把调用方拖进超时（Yunzai 的请求超时是
+/// 60 秒）。
+const READY_WAIT: Duration = Duration::from_secs(15);
+
+/// 等就绪时多久重问一次。
+const READY_STEP: Duration = Duration::from_millis(300);
 
 /// 支持的动作清单：名字 + 一句中文说明。
 ///
@@ -48,6 +58,39 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("can_send_record", "能否发送语音"),
     ("get_status", "获取运行状态"),
     ("get_version_info", "获取版本信息"),
+    // 扩展：对齐 NapCat（go-cqhttp 系扩展 API）
+    ("set_qq_profile", "修改资料"),
+    ("set_qq_avatar", "修改头像"),
+    ("_set_model_show", "设置在线机型（非标准）"),
+    ("get_online_clients", "在线客户端列表"),
+    ("delete_friend", "删除好友"),
+    ("set_group_admin", "设/取消管理员"),
+    ("set_group_portrait", "改群头像"),
+    ("set_group_special_title", "设专属头衔"),
+    ("send_group_sign", "群签到"),
+    ("get_group_honor_info", "群荣誉信息"),
+    ("get_essence_msg_list", "精华消息列表"),
+    ("set_essence_msg", "设精华"),
+    ("delete_essence_msg", "移除精华"),
+    ("download_file", "下载文件"),
+    ("upload_private_file", "发私聊文件"),
+    ("get_private_file_url", "获取私聊文件 URL"),
+    ("upload_group_file", "发群文件"),
+    ("delete_group_file", "删群文件"),
+    ("create_group_file_folder", "建群文件夹"),
+    ("get_group_file_system_info", "文件系统容量"),
+    ("get_group_files_by_folder", "按文件夹取文件"),
+    ("get_group_root_files", "根目录文件"),
+    ("get_group_file_url", "获取群文件 URL"),
+    ("get_guild_list", "频道列表"),
+    ("get_guild_meta_by_guest", "频道元信息"),
+    ("get_guild_channel_list", "子频道列表"),
+    ("get_guild_member_list", "频道成员列表"),
+    ("get_guild_member_profile", "频道成员资料"),
+    ("get_guild_service_profile", "频道系统资料"),
+    ("get_cookies", "获取指定域名 Cookie"),
+    ("get_csrf_token", "获取 bkn"),
+    ("send_guild_channel_msg", "发送频道消息"),
 ];
 
 /// OneBot 动作分发。所有动作最终都落到 `QqntApi` 上，
@@ -111,7 +154,7 @@ impl Router {
 
         tracing::debug!(action = %action, "收到动作");
 
-        match self.dispatch(&action, &params).await {
+        match self.settle(&action, &params).await {
             Ok(data) => json!({ "status": "ok", "retcode": 0, "data": data, "echo": echo }),
             Err(err) => {
                 tracing::debug!(action = %action, error = %err, "动作失败");
@@ -122,6 +165,24 @@ impl Router {
                     "message": err.to_string(),
                     "echo": echo,
                 })
+            }
+        }
+    }
+
+    /// 执行动作；客户端还在登录就等一会儿再试。
+    ///
+    /// 启动时 OneBot 的请求常比登录完成更早到（Yunzai 一连上就问好友与群列表），
+    /// 那会儿会话还没初始化，桥只会回「还没就绪」。这不是请求错了，只是还没到时候：
+    /// 等登录完成，同样的请求就是好的，别把启动那一瞬间的空窗报成失败。
+    async fn settle(&self, action: &str, params: &Value) -> Result<Value> {
+        let deadline = Instant::now() + READY_WAIT;
+        loop {
+            match self.dispatch(action, params).await {
+                Err(Error::NotReady(reason)) if Instant::now() < deadline => {
+                    tracing::debug!(action = %action, reason = %reason, "客户端还没就绪，等一会儿再试");
+                    tokio::time::sleep(READY_STEP).await;
+                }
+                other => return other,
             }
         }
     }
@@ -297,6 +358,194 @@ impl Router {
                 "app_version": env!("CARGO_PKG_VERSION"),
                 "protocol_version": "v11",
             })),
+
+            // 八、扩展能力（对齐 NapCat / go-cqhttp）
+            "set_qq_profile" => {
+                let nickname = text(params.get("nickname"));
+                let personal_note = text(
+                    params
+                        .get("personal_note")
+                        .or_else(|| params.get("long_nick")),
+                );
+                // 性别：接受 "male"/"female" 或 0/1/2，统一成字符串交给实现侧
+                let sex = match params.get("sex") {
+                    Some(Value::String(value)) => value.clone(),
+                    Some(Value::Number(value)) => value.to_string(),
+                    _ => String::new(),
+                };
+                self.api
+                    .set_profile(&nickname, &personal_note, &sex)
+                    .await?;
+                Ok(Value::Null)
+            }
+            "set_qq_avatar" => {
+                let file = param_str(params, "file")?;
+                self.api.set_avatar(&file).await?;
+                Ok(Value::Null)
+            }
+            // NapCat 里这几个本来就是空实现，给 null 即可
+            "_set_model_show" | "send_group_sign" | "get_guild_list"
+            | "get_guild_service_profile" => Ok(Value::Null),
+
+            "get_online_clients" => Ok(self.api.online_clients().await?),
+
+            "delete_friend" => {
+                let user = param_int(params, "user_id")?;
+                self.api.delete_friend(user).await?;
+                Ok(Value::Null)
+            }
+
+            "set_group_admin" => {
+                let group = param_int(params, "group_id")?;
+                let user = param_int(params, "user_id")?;
+                let enable = params
+                    .get("enable")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                self.api.set_group_admin(group, user, enable).await?;
+                Ok(Value::Null)
+            }
+            "set_group_portrait" => {
+                let group = param_int(params, "group_id")?;
+                let file = param_str(params, "file")?;
+                self.api.set_group_portrait(group, &file).await?;
+                Ok(Value::Null)
+            }
+
+            "get_essence_msg_list" => {
+                let group = param_int(params, "group_id")?;
+                let list = self.api.essence_list(group).await?;
+                Ok(Value::Array(
+                    list.iter()
+                        .map(|(message, random)| {
+                            json!({
+                                "msg_seq": message.seq,
+                                "msg_random": random,
+                                "sender_id": message.sender.uin,
+                                "sender_nick": message.sender.nickname,
+                                "operator_id": 0,
+                                "operator_nick": "",
+                                "message_id": message.id,
+                                "operator_time": 0,
+                                "content": convert::segments(&message.elements),
+                            })
+                        })
+                        .collect(),
+                ))
+            }
+            "set_essence_msg" => {
+                let message_id = param_str(params, "message_id")?;
+                self.api.set_essence(&message_id).await?;
+                Ok(Value::Null)
+            }
+            "delete_essence_msg" => {
+                let message_id = param_str(params, "message_id")?;
+                self.api.delete_essence(&message_id).await?;
+                Ok(Value::Null)
+            }
+
+            "download_file" => {
+                let url = param_str(params, "url")?;
+                let name = text(params.get("name").or_else(|| params.get("file")));
+                let path = self.api.download_file(&url, &name).await?;
+                Ok(json!({ "file": path }))
+            }
+            "upload_private_file" | "upload_group_file" => {
+                let scene = if action == "upload_group_file" {
+                    Scene::Group
+                } else {
+                    Scene::Private
+                };
+                let peer = match scene {
+                    Scene::Private => param_int(params, "user_id")?,
+                    Scene::Group => param_int(params, "group_id")?,
+                };
+                let file = param_str(params, "file")?;
+                let mut name = text(params.get("name"));
+                if name.is_empty() {
+                    // 没给名字就取路径最后一段，至少让客户端有文件名可用
+                    name = file
+                        .rsplit(['/', '\\'])
+                        .next()
+                        .unwrap_or_default()
+                        .to_string();
+                }
+                // 群文件可以放进指定文件夹：NapCat 的 folder 与 folder_id 是同一个东西，
+                // `/` 表示根目录；私聊没有文件夹的概念，给了也忽略
+                let folder = match scene {
+                    Scene::Group => {
+                        let folder = text(params.get("folder").or_else(|| params.get("folder_id")));
+                        Some(folder)
+                            .filter(|folder| !folder.is_empty() && folder != "/")
+                    }
+                    Scene::Private => None,
+                };
+                let element = Element::File {
+                    name,
+                    url: Some(file),
+                    size: None,
+                    folder,
+                };
+                let message_id = self.api.send(ContactId { scene, peer }, vec![element]).await?;
+                self.count_sent();
+                Ok(json!({ "file_id": Value::Null, "message_id": message_id }))
+            }
+            "get_private_file_url" | "get_group_file_url" => Err(Error::Protocol(
+                "取不到文件直链：NapCat 走 OIDB 包，内核桥没有这条通路".to_string(),
+            )),
+
+            "delete_group_file" => {
+                let group = param_int(params, "group_id")?;
+                let file_id = param_str(params, "file_id")?;
+                self.api.delete_group_file(group, &file_id).await?;
+                Ok(Value::Null)
+            }
+            "create_group_file_folder" => {
+                let group = param_int(params, "group_id")?;
+                let name = param_str(params, "name")?;
+                Ok(self.api.create_group_folder(group, &name).await?)
+            }
+            "get_group_file_system_info" => {
+                let group = param_int(params, "group_id")?;
+                Ok(self.api.group_file_system(group).await?)
+            }
+            "get_group_files_by_folder" => {
+                let group = param_int(params, "group_id")?;
+                let folder = text(params.get("folder_id").or_else(|| params.get("folder")));
+                let count = int(params.get("file_count")).unwrap_or(50).clamp(1, 500) as u32;
+                Ok(self.api.group_files(group, &folder, count).await?)
+            }
+            "get_group_root_files" => {
+                let group = param_int(params, "group_id")?;
+                let count = int(params.get("file_count")).unwrap_or(50).clamp(1, 500) as u32;
+                Ok(self.api.group_root_files(group, count).await?)
+            }
+
+            // 客户端当前版本没有这些内核接口，NapCat 也未实现
+            "set_group_special_title" => Err(Error::Protocol(
+                "set_group_special_title: 当前客户端版本没有设置专属头衔的内核接口，NapCat 也未实现"
+                    .to_string(),
+            )),
+            "get_group_honor_info" => Err(Error::Protocol(
+                "get_group_honor_info: 群荣誉需要 Web 凭据走 HTTP，内核桥没有这条通路".to_string(),
+            )),
+            "send_guild_channel_msg" => Err(Error::Protocol(
+                "send_guild_channel_msg: 频道消息的内核接口不可达，NapCat 当前源码也未实现".to_string(),
+            )),
+            "get_guild_meta_by_guest" | "get_guild_channel_list" | "get_guild_member_list"
+            | "get_guild_member_profile" => Err(Error::Protocol(format!(
+                "{action}: 频道接口的内核方法不可达，NapCat 当前源码也未实现"
+            ))),
+
+            "get_cookies" => {
+                let domain = param_str(params, "domain")?;
+                Ok(self.api.cookies(&domain).await?)
+            }
+            "get_csrf_token" => {
+                let domain = text(params.get("domain"));
+                let token = self.api.csrf_token(&domain).await?;
+                Ok(json!({ "token": token }))
+            }
 
             other => self.api.raw(other, params.clone()).await,
         }

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
+use tokio::sync::broadcast;
 
 use crate::bridge::Channel;
 use crate::forge;
@@ -27,6 +28,18 @@ const SEQ_LIMIT: usize = 4096;
 /// 问「我是谁」最多等多久。登录页上没有会话，客户端不会推这份资料，
 /// 不给上限就会一直挂到桥的 30 秒超时上。
 const SELF_UIN_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// 抽视频封面时给客户端的尺寸上限。
+///
+/// 给得足够大：客户端只会缩、不会放，出来的一帧就是视频原始分辨率，
+/// 量它的宽高就等于视频宽高。
+const THUMB_LIMIT: u32 = 99999;
+
+/// 抽视频封面要带的服务名：`createThumbnailImage` 的第一个参数。
+///
+/// 会话 id 平时是 `nt_1`（见 `deploy::roots`）；实测内核不校验这个值，
+/// 给个常规的就行。
+const THUMB_SERVICE: &str = "nt_1";
 
 /// 号码问出来之后多久之内不再问：轮询很密，而号码不会变。
 const SELF_UIN_TTL: Duration = Duration::from_secs(30);
@@ -1123,23 +1136,65 @@ impl QqntApi for Driver {
             .await?;
 
         // 三、发送。第一参就是 msgId，第四参必须是 Map；内核回 result 0 才算成功。
+        //
+        // 光等 sendMsg 的 Promise 不够：文件类消息另有一条落库路径，消息直接以
+        // 「发送成功」落地，Promise 却再也不兑现（同一份参数时好时坏，实测四次
+        // 里有一次）。内核同时会推 `onMsgInfoListUpdate` 报这条消息的发送状态，
+        // 那就两头一起等，谁先给出终态就按谁收尾。
         let chat = json!({ "chatType": chat_type(contact.scene), "peerUid": &peer, "guildId": "" });
-        let reply = self
-            .call(
-                "session",
-                &["getMsgService", "sendMsg"],
-                json!([&msg_id, chat, kernel, { "$map": {} }]),
-            )
-            .await?;
-        let code = reply.get("result").and_then(Value::as_i64).unwrap_or(-1);
-        if code != 0 {
-            let err = reply
-                .get("errMsg")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            return Err(Error::Protocol(format!(
-                "内核拒绝发送: result={code} {err}"
-            )));
+        let args = json!([&msg_id, chat, kernel, { "$map": {} }]);
+        // 订阅要赶在发送前面：确认事件紧跟着 sendMsg 就推上来了
+        let mut events = self.channel.events();
+        let sending = self.call("session", &["getMsgService", "sendMsg"], args);
+        tokio::pin!(sending);
+        let confirmed = async {
+            loop {
+                match events.recv().await {
+                    Ok(payload) => {
+                        if let Some(status) = send_status(&payload, &msg_id) {
+                            return status;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    // 事件流断了就只剩 Promise 那条路，别在这儿提前收尾
+                    Err(broadcast::error::RecvError::Closed) => std::future::pending::<()>().await,
+                }
+            }
+        };
+        tokio::select! {
+            reply = &mut sending => {
+                let reply = reply?;
+                let code = reply.get("result").and_then(Value::as_i64).unwrap_or(-1);
+                if code != 0 {
+                    let err = reply
+                        .get("errMsg")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    return Err(Error::Protocol(format!(
+                        "内核拒绝发送: result={code} {err}"
+                    )));
+                }
+            }
+            status = confirmed => match status {
+                SendStatus::Ok => {}
+                SendStatus::Failed => {
+                    // 事件只说「失败」，具体原因往往在内核的 Promise 里：给它两秒取回来
+                    let mut reason = String::new();
+                    if let Ok(Ok(reply)) =
+                        tokio::time::timeout(Duration::from_secs(2), &mut sending).await
+                    {
+                        let code = reply.get("result").and_then(Value::as_i64).unwrap_or(-1);
+                        if code != 0 {
+                            reason = text(reply.get("errMsg"));
+                        }
+                    }
+                    return Err(Error::Protocol(if reason.is_empty() {
+                        "内核报告这条消息发送失败".to_string()
+                    } else {
+                        format!("内核报告这条消息发送失败: {reason}")
+                    }));
+                }
+            },
         }
         self.remember(&msg_id, contact);
         Ok(msg_id)
@@ -1721,6 +1776,418 @@ impl QqntApi for Driver {
             .await?;
         result_ok("表情表态", &raw)
     }
+
+    async fn set_group_admin(&self, group: Uin, user: Uin, enable: bool) -> Result<()> {
+        let uid = self.uid_of(user).await?;
+        // 内核角色枚举：3 管理员、2 普通成员
+        let role = if enable { 3 } else { 2 };
+        let raw = self
+            .call(
+                "session",
+                &["getGroupService", "modifyMemberRole"],
+                json!([group.to_string(), uid, role]),
+            )
+            .await?;
+        result_ok("设管理员", &raw)
+    }
+
+    async fn set_group_portrait(&self, group: Uin, file: &str) -> Result<()> {
+        let media = self.media_file(file, media::Kind::Image, None).await?;
+        let raw = self
+            .call(
+                "session",
+                &["getGroupService", "setHeader"],
+                json!([group.to_string(), media.path.to_string_lossy().to_string()]),
+            )
+            .await?;
+        header_ok("改群头像", &raw)
+    }
+
+    async fn essence_list(&self, group: Uin) -> Result<Vec<(Message, i64)>> {
+        // 内核的 `getGroupLatestEssenceList` 这个版本要的参数形状对不上（实测 errCode 5），
+        // 所以和 NapCat 一样走 Web 接口：只要 qun.qq.com 的 Cookie + bkn
+        let cookies = self.cookies("qun.qq.com").await?;
+        let cookie = text(cookies.get("cookies"));
+        let bkn = text(cookies.get("bkn"));
+        let contact = ContactId::group(group);
+        let peer = group.to_string();
+        let mut out = Vec::new();
+        for page in 0..20 {
+            let url = format!(
+                "https://qun.qq.com/cgi-bin/group_digest/digest_list?bkn={bkn}&page_start={page}&page_limit=50&group_code={group}"
+            );
+            let data = http_json(&url, &cookie).await?;
+            // NapCat 对非 0 回执当作取不到、直接停
+            if int(data.get("retcode")) != Some(0) {
+                break;
+            }
+            let page_data = data.get("data").cloned().unwrap_or(Value::Null);
+            let list = page_data
+                .get("msg_list")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            for item in &list {
+                let seq = int(item.get("msg_seq")).unwrap_or(0);
+                let random = int(item.get("msg_random")).unwrap_or(0);
+                // 先用序号问内核要原始消息（能拿到完整段）；取不到再退回 Web 给的那点内容
+                let message = match self.essence_message(&contact, &peer, seq, random).await {
+                    Some(message) => message,
+                    None => essence_fallback(group, item, seq, random),
+                };
+                // 记一笔去向：下游拿列表里的 message_id 移除精华时能反查到群
+                self.remember_quiet(&message.id, contact);
+                out.push((message, random));
+            }
+            if page_data
+                .get("is_end")
+                .and_then(Value::as_bool)
+                .unwrap_or(true)
+            {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    async fn set_essence(&self, message_id: &str) -> Result<()> {
+        let (group, random, seq) = self.essence_target(message_id).await?;
+        let raw = self
+            .call(
+                "session",
+                &["getGroupService", "addGroupEssence"],
+                json!([{
+                    "groupCode": group.to_string(),
+                    "msgRandom": random,
+                    "msgSeq": seq,
+                }]),
+            )
+            .await?;
+        essence_ok("设精华", &raw)
+    }
+
+    async fn delete_essence(&self, message_id: &str) -> Result<()> {
+        let (group, random, seq) = self.essence_target(message_id).await?;
+        let raw = self
+            .call(
+                "session",
+                &["getGroupService", "removeGroupEssence"],
+                json!([{
+                    "groupCode": group.to_string(),
+                    "msgRandom": random,
+                    "msgSeq": seq,
+                }]),
+            )
+            .await?;
+        essence_ok("移除精华", &raw)
+    }
+
+    async fn group_root_files(&self, group: Uin, count: u32) -> Result<Value> {
+        let params = json!({
+            "sortType": 1,
+            "fileCount": count,
+            "startIndex": 0,
+            "sortOrder": 2,
+            "showOnlinedocFolder": 0,
+        });
+        let items = self.group_file_items(group, params, count).await?;
+        Ok(split_group_files(group, &items))
+    }
+
+    async fn group_files(&self, group: Uin, folder: &str, count: u32) -> Result<Value> {
+        let params = json!({
+            "sortType": 1,
+            "fileCount": count,
+            "startIndex": 0,
+            "sortOrder": 2,
+            "showOnlinedocFolder": 0,
+            "folderId": folder,
+        });
+        let items = self.group_file_items(group, params, count).await?;
+        // 按文件夹取时 NapCat 只回 files，folders 固定空数组
+        let mut out = split_group_files(group, &items);
+        if let Some(map) = out.as_object_mut() {
+            map.insert("folders".to_string(), json!([]));
+        }
+        Ok(out)
+    }
+
+    async fn group_file_system(&self, group: Uin) -> Result<Value> {
+        let raw = self
+            .call(
+                "session",
+                &["getRichMediaService", "batchGetGroupFileCount"],
+                json!([[group.to_string()]]),
+            )
+            .await?;
+        // 回执是 `{groupFileCounts:[n]}`，群里没这个字段就是群不存在
+        let count = raw
+            .get("groupFileCounts")
+            .and_then(Value::as_array)
+            .and_then(|list| list.first())
+            .and_then(Value::as_i64)
+            .ok_or_else(|| Error::Protocol(format!("群 {group} 取不到文件数（群不存在？）")))?;
+        // 容量直接问内核的 `getGroupSpace`：回执里 `groupSpaceResult` 给已用/总量
+        // （都是字符串）；拿不到就按 NapCat 的默认 10G 兜底
+        let (used, total) = match self
+            .call(
+                "session",
+                &["getRichMediaService", "getGroupSpace"],
+                json!([group.to_string()]),
+            )
+            .await
+        {
+            Ok(raw) => {
+                let space = raw.get("groupSpaceResult").cloned().unwrap_or(Value::Null);
+                (
+                    int(space.get("usedSpace")).unwrap_or(0),
+                    int(space.get("totalSpace")).unwrap_or(0),
+                )
+            }
+            Err(error) => {
+                tracing::debug!(error = %error, "取群文件空间失败");
+                (0, 0)
+            }
+        };
+        // 内核不给总量时按 NapCat 的默认 10G 兜底
+        let total = if total > 0 {
+            total
+        } else {
+            10 * 1024 * 1024 * 1024
+        };
+        Ok(json!({
+            "file_count": count,
+            "limit_count": 10000,
+            "used_space": used,
+            "total_space": total,
+        }))
+    }
+
+    async fn delete_group_file(&self, group: Uin, file_id: &str) -> Result<Value> {
+        // 第二个参数是业务号：群文件固定 102
+        let raw = self
+            .call(
+                "session",
+                &["getRichMediaService", "deleteGroupFile"],
+                json!([group.to_string(), [102], [file_id]]),
+            )
+            .await?;
+        result_ok("删群文件", &raw)?;
+        Ok(Value::Null)
+    }
+
+    async fn create_group_folder(&self, group: Uin, name: &str) -> Result<Value> {
+        let raw = self
+            .call(
+                "session",
+                &["getRichMediaService", "createGroupFolder"],
+                json!([group.to_string(), name]),
+            )
+            .await?;
+        result_ok("建群文件夹", &raw)?;
+        // 真正成没成看里层的 `resultWithGroupItem.result.retCode`：外层的 result 只
+        // 表示「请求送出去了」，内核拒绝（比如不是群主或管理员）时照样回 0。
+        if let Some(item) = raw.get("resultWithGroupItem") {
+            let result = item.get("result");
+            let code = result
+                .and_then(|result| result.get("retCode"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            if code != 0 {
+                let said = text(result.and_then(|result| result.get("clientWording")));
+                let msg = text(result.and_then(|result| result.get("retMsg")));
+                return Err(Error::Protocol(format!(
+                    "建群文件夹失败: retCode={code} {said} {msg}"
+                )));
+            }
+            return Ok(item.clone());
+        }
+        Ok(Value::Null)
+    }
+
+    async fn set_profile(&self, nickname: &str, personal_note: &str, sex: &str) -> Result<()> {
+        let account = self
+            .current()
+            .await?
+            .ok_or_else(|| Error::Protocol("当前没有登录账号".to_string()))?;
+        let uid = self.uid_of(account.uin).await?;
+        // 内核这个接口是全量覆盖：没给的那几项先取现有资料填回去。
+        // `getUserDetailInfo` 直接调只回 `{result:0}`，资料是走监听异步推回来的，
+        // 所以这里用桥的 fetch：挂上资料监听，触发 fetchUserDetailInfo 等第一份回调。
+        let raw = self
+            .fetch(json!({
+                "root": "session",
+                "path": ["getProfileService"],
+                "attach_path": ["getProfileService"],
+                "attach": "addKernelProfileListener",
+                "event": "onUserDetailInfoChanged",
+                "trigger": "fetchUserDetailInfo",
+                // 参数依次是：资料库、要谁的 uid、模式（0=KDB）、字段过滤
+                "args": ["BuddyProfileStore", [uid], 0, [0]],
+            }))
+            .await?;
+        let detail = raw.get("detail").cloned().unwrap_or(raw);
+        let simple = detail.get("simpleInfo").unwrap_or(&detail);
+        let base = simple.get("baseInfo").unwrap_or(&Value::Null);
+        let core = simple.get("coreInfo").unwrap_or(&Value::Null);
+
+        let nick = if nickname.is_empty() {
+            let existing = text(core.get("nick"));
+            if existing.is_empty() {
+                account.nickname.clone()
+            } else {
+                existing
+            }
+        } else {
+            nickname.to_string()
+        };
+        let note = if personal_note.is_empty() {
+            text(base.get("longNick"))
+        } else {
+            personal_note.to_string()
+        };
+        // 性别内核要数字：1 男、2 女、0 未知；OneBot 常给 "male"/"female"
+        let sex_code = match sex {
+            "" => int(base.get("sex")).unwrap_or(0),
+            "male" | "男" => 1,
+            "female" | "女" => 2,
+            other => other.parse::<i64>().unwrap_or(0),
+        };
+        // 生日三项内核要字符串，没填就空串
+        let birthday = json!({
+            "birthday_year": text(base.get("birthday_year")),
+            "birthday_month": text(base.get("birthday_month")),
+            "birthday_day": text(base.get("birthday_day")),
+        });
+        let raw = self
+            .call(
+                "session",
+                &["getProfileService", "modifyDesktopMiniProfile"],
+                json!([{
+                    "nick": nick,
+                    "longNick": note,
+                    "sex": sex_code,
+                    "birthday": birthday,
+                }]),
+            )
+            .await?;
+        result_ok("改资料", &raw)
+    }
+
+    async fn set_avatar(&self, file: &str) -> Result<()> {
+        let media = self.media_file(file, media::Kind::Image, None).await?;
+        let raw = self
+            .call(
+                "session",
+                &["getProfileService", "setHeader"],
+                json!([media.path.to_string_lossy().to_string()]),
+            )
+            .await?;
+        header_ok("改头像", &raw)
+    }
+
+    async fn online_clients(&self) -> Result<Value> {
+        // 内核的 getOnLineDev 目前只回空（2001002）；NapCat 也是等半秒后直接给 []
+        let _ = self
+            .call("session", &["getMsgService", "getOnLineDev"], json!([]))
+            .await;
+        Ok(json!([]))
+    }
+
+    async fn delete_friend(&self, user: Uin) -> Result<()> {
+        let uid = self.uid_of(user).await?;
+        // 只删好友，不拉黑、不双向删除（对齐 NapCat 的默认值）
+        let raw = self
+            .call(
+                "session",
+                &["getBuddyService", "delBuddy"],
+                json!([{
+                    "friendUid": uid,
+                    "tempBlock": false,
+                    "tempBothDel": false,
+                }]),
+            )
+            .await?;
+        result_ok("删好友", &raw)
+    }
+
+    async fn download_file(&self, url: &str, name: &str) -> Result<String> {
+        let url = url.to_string();
+        let name = name.to_string();
+        // 下载是同步 IO，挪到阻塞线程里，别卡住桥的异步循环
+        let path = tokio::task::spawn_blocking(move || {
+            let hint = if name.is_empty() {
+                None
+            } else {
+                Some(name.as_str())
+            };
+            media::materialize(&url, media::Kind::File, hint)
+        })
+        .await
+        .map_err(|error| Error::Protocol(format!("下载任务失败: {error}")))??;
+        Ok(path.to_string_lossy().to_string())
+    }
+
+    async fn cookies(&self, domain: &str) -> Result<Value> {
+        let account = self
+            .current()
+            .await?
+            .ok_or_else(|| Error::Protocol("当前没有登录账号".to_string()))?;
+        let jar = self
+            .jump_cookies(
+                account.uin,
+                &format!("https%3A%2F%2F{domain}%2F{}%2Finfocenter", account.uin),
+            )
+            .await?;
+        let mut pairs: Vec<(String, String)> = jar.into_iter().collect();
+        // 跳转回执里没有 p_skey 时向内核要一次（NapCat 也是这么补的）
+        if !pairs.iter().any(|(name, _)| name == "p_skey") {
+            match self.pskey(domain).await {
+                Ok(value) if !value.is_empty() => pairs.push(("p_skey".to_string(), value)),
+                Ok(_) => {}
+                Err(error) => tracing::debug!(error = %error, "取 p_skey 失败"),
+            }
+        }
+        let text = pairs
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        // 空间类域名认 p_skey，其余认 skey
+        let key = if domain.contains("qzone.qq.com") {
+            "p_skey"
+        } else {
+            "skey"
+        };
+        let bkn = pairs
+            .iter()
+            .find(|(name, _)| name == key)
+            .or_else(|| pairs.iter().find(|(name, _)| name == "skey"))
+            .map(|(_, value)| bkn_of(value))
+            .unwrap_or_default();
+        Ok(json!({ "cookies": text, "bkn": bkn }))
+    }
+
+    async fn csrf_token(&self, domain: &str) -> Result<i64> {
+        let account = self
+            .current()
+            .await?
+            .ok_or_else(|| Error::Protocol("当前没有登录账号".to_string()))?;
+        // NapCat 用 h5.qzone 的跳转拿 skey；调用方给了域名就用它的
+        let target = if domain.is_empty() {
+            "https%3A%2F%2Fh5.qzone.qq.com%2Fqqnt%2Fqzoneinpcqq%2Ffriend%3Frefresh%3D0%26clientuin%3D0%26darkMode%3D0".to_string()
+        } else {
+            format!("https%3A%2F%2F{domain}%2F{}%2Finfocenter", account.uin)
+        };
+        let jar = self.jump_cookies(account.uin, &target).await?;
+        let skey = jar
+            .get("skey")
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| Error::Protocol("拿不到 skey，算不出 bkn".to_string()))?;
+        bkn_of(skey)
+            .parse::<i64>()
+            .map_err(|_| Error::Protocol("bkn 不是数字".to_string()))
+    }
 }
 
 /// 按消息 id 批量拉原始消息。
@@ -1743,6 +2210,170 @@ impl Driver {
             .await?;
         result_ok("取消息", &raw)?;
         Ok(msg_list(&raw))
+    }
+
+    /// 群精华定位：消息 id → (群号, msgRandom, msgSeq)。
+    ///
+    /// 内核加/删精华只认 msgRandom + msgSeq，而 OneBot 只给 message_id，
+    /// 所以先按 id 把原始消息拉回来取这两个数。
+    async fn essence_target(&self, message_id: &str) -> Result<(Uin, i64, i64)> {
+        // 精华列表取不到原消息时会发合成 id（`essence:群:序号:随机`），这里直接拆
+        if let Some((group, seq, random)) = parse_essence_id(message_id) {
+            return Ok((group, random, seq));
+        }
+        let contact = self.locate(message_id).ok_or_else(|| {
+            Error::Protocol(format!(
+                "不认识这条消息: {message_id}（只认收到或发出过的）"
+            ))
+        })?;
+        if contact.scene != Scene::Group {
+            return Err(Error::Protocol("精华消息只支持群聊消息".to_string()));
+        }
+        let peer = self.peer_of(contact).await?;
+        let list = self
+            .msgs_by_id(contact, &peer, &[message_id.to_string()])
+            .await?;
+        let msg = list
+            .first()
+            .ok_or_else(|| Error::Protocol(format!("消息不存在: {message_id}")))?;
+        let random = int(msg.get("msgRandom")).unwrap_or(0);
+        let seq = int(msg.get("msgSeq")).unwrap_or(0);
+        if random == 0 || seq == 0 {
+            return Err(Error::Protocol(format!(
+                "这条消息没有精华定位字段: {message_id}"
+            )));
+        }
+        Ok((contact.peer, random, seq))
+    }
+
+    /// 按序号 + 随机数问内核要原始消息（精华列表里只有序号）。
+    async fn essence_message(
+        &self,
+        contact: &ContactId,
+        peer: &str,
+        seq: i64,
+        random: i64,
+    ) -> Option<Message> {
+        let raw = self
+            .call(
+                "session",
+                &["getMsgService", "getMsgsBySeqAndCount"],
+                json!([target(*contact, peer), seq.to_string(), 1, true, true]),
+            )
+            .await
+            .ok()?;
+        let item = msg_list(&raw).into_iter().find(|item| {
+            int(item.get("msgSeq")) == Some(seq) && int(item.get("msgRandom")) == Some(random)
+        })?;
+        crate::parse::message(&item)
+    }
+
+    /// 群文件列表的一页：内核是「回调推结果」，所以挂监听再触发（见 `fetch`）。
+    async fn group_files_page(&self, group: Uin, params: Value) -> Result<Value> {
+        self.fetch(json!({
+            "root": "session",
+            "path": ["getRichMediaService"],
+            "attach_path": ["getMsgService"],
+            "attach": "addKernelMsgListener",
+            "event": "onGroupFileInfoUpdate",
+            "trigger": "getGroupFileList",
+            "args": [group.to_string(), params],
+        }))
+        .await
+    }
+
+    /// 按 `startIndex` 一页页翻，直到取满 `count` 条或内核说没了。
+    async fn group_file_items(&self, group: Uin, params: Value, count: u32) -> Result<Vec<Value>> {
+        let want = count.max(1) as usize;
+        let mut items: Vec<Value> = Vec::new();
+        let mut start = int(params.get("startIndex")).unwrap_or(0);
+        for _ in 0..20 {
+            let mut page_params = params.clone();
+            if let Some(map) = page_params.as_object_mut() {
+                map.insert("startIndex".to_string(), json!(start));
+            }
+            let raw = self.group_files_page(group, page_params).await?;
+            let page = raw
+                .get("item")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if page.is_empty() {
+                break;
+            }
+            items.extend(page);
+            if items.len() >= want {
+                items.truncate(want);
+                break;
+            }
+            let end = raw.get("isEnd").and_then(Value::as_bool).unwrap_or(false);
+            let next = int(raw.get("nextIndex")).unwrap_or(0);
+            // 内核没给下一页（或原地打转）就到此为止
+            if end || next <= 0 || next == start {
+                break;
+            }
+            start = next;
+        }
+        Ok(items)
+    }
+
+    /// 登录票据服务给的 clientkey：拼登录跳转 URL 要用。
+    async fn client_key(&self) -> Result<String> {
+        let raw = self
+            .call(
+                "session",
+                &["getTicketService", "forceFetchClientKey"],
+                json!([""]),
+            )
+            .await?;
+        let key = text(raw.get("clientKey"));
+        if key.is_empty() {
+            let code = raw.get("result").and_then(Value::as_i64).unwrap_or(-1);
+            return Err(Error::Protocol(format!("取 clientkey 失败: result={code}")));
+        }
+        Ok(key)
+    }
+
+    /// 内核的 pskey：回执里 `domainPskeyMap` 是 Map<domain, pskey>，桥会摊成对数组。
+    async fn pskey(&self, domain: &str) -> Result<String> {
+        let raw = self
+            .call(
+                "session",
+                &["getTipOffService", "getPskey"],
+                json!([[domain], true]),
+            )
+            .await?;
+        let map = raw.get("domainPskeyMap").cloned().unwrap_or(raw);
+        if let Some(list) = map.as_array() {
+            for item in list {
+                if let Some(pair) = item.as_array() {
+                    if pair.first().and_then(Value::as_str) == Some(domain) {
+                        return Ok(text(pair.get(1)));
+                    }
+                }
+            }
+        } else if let Some(object) = map.as_object() {
+            return Ok(text(object.get(domain)));
+        }
+        Ok(String::new())
+    }
+
+    /// 跟一遍登录跳转链，收集沿途的 Cookie。
+    ///
+    /// 跳转每一跳只往 `Set-Cookie` 里塞一个字段，所以不能开自动跳转——
+    /// 自动跟会把中间跳的 Cookie 丢掉。
+    async fn jump_cookies(
+        &self,
+        uin: Uin,
+        u1: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        let client_key = self.client_key().await?;
+        let url = format!(
+            "https://ssl.ptlogin2.qq.com/jump?ptlang=1033&clientuin={uin}&clientkey={client_key}&u1={u1}&keyindex=19%27"
+        );
+        tokio::task::spawn_blocking(move || jump_cookies_blocking(&url))
+            .await
+            .map_err(|error| Error::Protocol(format!("Cookie 任务失败: {error}")))?
     }
 }
 
@@ -2058,6 +2689,19 @@ impl Driver {
             )
             .await?;
         result_ok("取历史消息", &raw)?;
+        // 历史不走事件总线，uid 换号码这一步得自己做：戳一戳灰条只带 uid，
+        // 不换出号码，历史里那句提示就拼不出「谁戳了谁」
+        let gaps = names::gaps(&raw, 64);
+        if !gaps.is_empty() {
+            match self.uins_of(&gaps).await {
+                Ok(pairs) => names::remember(pairs),
+                Err(error) => {
+                    // 桥出错是临时故障，别把 uid 记成「问不出来」，下次还得再试
+                    names::forget(&gaps);
+                    tracing::debug!(error = %error, "历史消息里的 uid 换号码失败");
+                }
+            }
+        }
         let mut list = crate::parse::plain_messages(&msg_list(&raw));
         list.reverse();
         // 顺手记下序号：OneBot 那边翻页只回传 `message_seq`，得能换回 msgId
@@ -2301,6 +2945,266 @@ fn result_ok(what: &str, raw: &Value) -> Result<()> {
         return Err(Error::Protocol(format!("{what}失败: result={code} {err}")));
     }
     Ok(())
+}
+
+/// 头像类回执：`result` 为 0 才算成功；1004022 是「不是图片」。
+fn header_ok(what: &str, raw: &Value) -> Result<()> {
+    let code = raw.get("result").and_then(Value::as_i64).unwrap_or(-1);
+    if code == 1004022 {
+        return Err(Error::Protocol(format!(
+            "{what}失败: 文件不是图片格式（1004022）"
+        )));
+    }
+    result_ok(what, raw)
+}
+
+/// 精华类回执用的是 `errCode`（没有时看 `result`）。
+fn essence_ok(what: &str, raw: &Value) -> Result<()> {
+    let code = raw
+        .get("errCode")
+        .and_then(Value::as_i64)
+        .or_else(|| raw.get("result").and_then(Value::as_i64))
+        .unwrap_or(0);
+    if code != 0 {
+        let err = text(raw.get("errMsg"));
+        return Err(Error::Protocol(format!("{what}失败: errCode={code} {err}")));
+    }
+    Ok(())
+}
+
+/// 精华列表里取不到原消息时用的合成 id：`essence:{群号}:{序号}:{随机数}`。
+///
+/// 内核加/删精华只认序号和随机数，而 OneBot 只给 message_id，所以把它们编进
+/// id 里，回头 `set_essence_msg` / `delete_essence_msg` 还能拆出来。
+fn essence_id(group: Uin, seq: i64, random: i64) -> String {
+    format!("essence:{group}:{seq}:{random}")
+}
+
+/// 拆合成 id；不是这个形状就给 `None`。
+fn parse_essence_id(message_id: &str) -> Option<(Uin, i64, i64)> {
+    let mut parts = message_id.split(':');
+    if parts.next()? != "essence" {
+        return None;
+    }
+    Some((
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    ))
+}
+
+/// 取不到原消息时，用 Web 接口给的内容拼一条消息出来。
+///
+/// 字段对齐 NapCat：`msg_type` 1 是文本、3 是图片，其余类型直接丢掉。
+fn essence_fallback(group: Uin, item: &Value, seq: i64, random: i64) -> Message {
+    let elements = item
+        .get("msg_content")
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(essence_element).collect())
+        .unwrap_or_default();
+    Message {
+        id: essence_id(group, seq, random),
+        seq,
+        contact: ContactId::group(group),
+        sender: Sender {
+            uin: int(item.get("sender_uin")).unwrap_or(0),
+            nickname: text(item.get("sender_nick")),
+            card: None,
+        },
+        elements,
+        timestamp: int(item.get("add_digest_time")).unwrap_or(0),
+    }
+}
+
+/// 精华 Web 接口里的一段内容 → 消息元素。
+fn essence_element(item: &Value) -> Option<Element> {
+    match int(item.get("msg_type"))? {
+        1 => Some(Element::Text {
+            text: text(item.get("text")),
+        }),
+        3 => Some(Element::Image {
+            url: text_or_none(item.get("image_url")),
+            file: None,
+            summary: None,
+            sub_type: 0,
+            width: None,
+            height: None,
+        }),
+        _ => None,
+    }
+}
+
+/// GET 一个返回 JSON 的地址，带上 Cookie（ureq 是同步的，丢到阻塞线程上跑）。
+async fn http_json(url: &str, cookie: &str) -> Result<Value> {
+    let url = url.to_string();
+    let cookie = cookie.to_string();
+    tokio::task::spawn_blocking(move || -> Result<Value> {
+        media::install_crypto();
+        let agent = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .max_redirects(5)
+                .http_status_as_error(false)
+                .build(),
+        );
+        let mut response = agent
+            .get(&url)
+            .header("User-Agent", JUMP_UA)
+            .header("Cookie", &cookie)
+            .call()
+            .map_err(|error| Error::Protocol(format!("请求 {url} 失败: {error}")))?;
+        let status = response.status().as_u16();
+        let body = response
+            .body_mut()
+            .read_to_vec()
+            .map_err(|error| Error::Protocol(format!("读取响应失败: {error}")))?;
+        if status >= 400 {
+            return Err(Error::Protocol(format!("请求 {url} 失败: HTTP {status}")));
+        }
+        serde_json::from_slice(&body)
+            .map_err(|error| Error::Protocol(format!("响应不是 JSON: {error}")))
+    })
+    .await
+    .map_err(|error| Error::Protocol(format!("请求线程异常: {error}")))?
+}
+
+/// 把群文件列表回调里的条目拆成 `{files, folders}`（字段对齐 NapCat）。
+fn split_group_files(group: Uin, items: &[Value]) -> Value {
+    let mut files = Vec::new();
+    let mut folders = Vec::new();
+    for item in items {
+        // 回调里两个字段都在，不用的那个是 null，所以得看「是不是对象」而不是「有没有这个键」
+        if let Some(info) = item.get("fileInfo").filter(|value| value.is_object()) {
+            files.push(group_file_json(group, info));
+        } else if let Some(info) = item.get("folderInfo").filter(|value| value.is_object()) {
+            folders.push(group_folder_json(group, info));
+        }
+    }
+    json!({ "files": files, "folders": folders })
+}
+
+/// 一条群文件 → NapCat 的字段。
+///
+/// `file_id` 直接用内核的原始 `fileId`：NapCat 那份是它内存里的随机映射，
+/// 换不来；删文件时原样传回去内核就认。
+fn group_file_json(group: Uin, info: &Value) -> Value {
+    json!({
+        "group_id": group,
+        "file_id": text(info.get("fileId")),
+        "file_name": text(info.get("fileName")),
+        "busid": info.get("busId").cloned().unwrap_or(Value::Null),
+        "size": int(info.get("fileSize")).unwrap_or(0),
+        "file_size": int(info.get("fileSize")).unwrap_or(0),
+        "upload_time": info.get("uploadTime").cloned().unwrap_or(Value::Null),
+        "dead_time": info.get("deadTime").cloned().unwrap_or(Value::Null),
+        "modify_time": info.get("modifyTime").cloned().unwrap_or(Value::Null),
+        "download_times": info.get("downloadTimes").cloned().unwrap_or(Value::Null),
+        "uploader": int(info.get("uploaderUin")).unwrap_or(0),
+        "uploader_name": text(info.get("uploaderName")),
+    })
+}
+
+/// 一个群文件夹 → NapCat 的字段。
+fn group_folder_json(group: Uin, info: &Value) -> Value {
+    let id = text(info.get("folderId"));
+    json!({
+        "group_id": group,
+        "folder_id": id.clone(),
+        "folder": id,
+        "folder_name": text(info.get("folderName")),
+        "create_time": info.get("createTime").cloned().unwrap_or(Value::Null),
+        "creator": int(info.get("createUin")).unwrap_or(0),
+        "creator_name": text(info.get("creatorName")),
+        "total_file_count": info.get("totalFileCount").cloned().unwrap_or(Value::Null),
+    })
+}
+
+/// 从 skey 算 bkn：djb2 的变体，取低 31 位。
+///
+/// 算法照 NapCat 抄：`h = 5381; h = (h<<5)+h+c; h & 0x7fffffff`，返回字符串。
+fn bkn_of(skey: &str) -> String {
+    let mut hash: u32 = 5381;
+    for byte in skey.bytes() {
+        hash = (hash << 5).wrapping_add(hash).wrapping_add(byte as u32);
+    }
+    (hash & 0x7fff_ffff).to_string()
+}
+
+/// 取 Cookie 跳转链用的 User-Agent：ptlogin2 对非浏览器 UA 直接回 404/503。
+const JUMP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
+/// 走一遍跳转链，收集沿途每一跳的 `Set-Cookie`。
+///
+/// 登录跳转是 302 接力，每一跳只塞一个字段（uin、skey、p_skey…），
+/// 要跟到不再跳为止才凑得齐；ureq 自动跟随会把中间跳的 Cookie 丢掉，
+/// 所以关掉自动跳转自己跟。
+fn jump_cookies_blocking(url: &str) -> Result<std::collections::BTreeMap<String, String>> {
+    media::install_crypto();
+    // 最后一跳常常是 404（infocenter 页面本身不存在），但 Cookie 在前几跳就齐了，
+    // 所以别把 4xx/5xx 当错误；重定向自己跟（见下）。
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .build(),
+    );
+    let mut jar = std::collections::BTreeMap::new();
+    let mut next = url.to_string();
+    for _ in 0..8 {
+        let mut response = agent
+            .get(&next)
+            // ptlogin2 认浏览器 UA：不带就给 404/503
+            .header("User-Agent", JUMP_UA)
+            .call()
+            .map_err(|error| Error::Protocol(format!("请求 Cookie 失败: {error}")))?;
+        for value in response.headers().get_all("set-cookie") {
+            let line = value.to_str().unwrap_or_default();
+            // 只要 name=value 那一段，属性（Path/Expires…）不要
+            let Some(first) = line.split(';').next() else {
+                continue;
+            };
+            let Some((name, value)) = first.split_once('=') else {
+                continue;
+            };
+            let (name, value) = (name.trim(), value.trim());
+            if !name.is_empty() && !value.is_empty() {
+                jar.insert(name.to_string(), value.to_string());
+            }
+        }
+        let status = response.status().as_u16();
+        let location = response
+            .headers()
+            .get("location")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        // 响应体读掉，连接才能复用
+        let _ = response.body_mut().read_to_vec();
+        match (status, location) {
+            (301 | 302, Some(location)) => next = join_url(&next, &location),
+            _ => break,
+        }
+    }
+    Ok(jar)
+}
+
+/// 把 `Location` 里的相对地址补成绝对地址。
+fn join_url(base: &str, location: &str) -> String {
+    if location.starts_with("http://") || location.starts_with("https://") {
+        return location.to_string();
+    }
+    let Some(scheme_end) = base.find("://") else {
+        return location.to_string();
+    };
+    let host_start = scheme_end + 3;
+    let host_end = base[host_start..]
+        .find('/')
+        .map(|index| host_start + index)
+        .unwrap_or(base.len());
+    let origin = &base[..host_end];
+    if location.starts_with('/') {
+        format!("{origin}{location}")
+    } else {
+        format!("{origin}/{location}")
+    }
 }
 
 /// 回执里的消息列表。
@@ -2558,18 +3462,34 @@ impl Driver {
                     .media_file(&source, media::Kind::Video, file.as_deref())
                     .await?;
                 // 视频跟图片一样得先放进客户端数据目录；内核上传前还要对账文件指纹，
-                // 缺 videoMd5 会回 rich media transfer failed。缩略图内核自己抽帧生成
+                // 缺 videoMd5 会回 rich media transfer failed
                 let name = media.file_name();
                 let placed = self.place_media(&media, 5, &name).await?;
                 let video_md5 = media::md5_of(&media.path);
-                video_element(element_id, &media, &placed, &video_md5, *width, *height)
+                // 封面跟视频一起传，缺了封面（或封面文件不在）同样回 rich media transfer failed；
+                // 抽帧交给客户端
+                let thumb = self.video_thumb(&media, &placed).await?;
+                video_element(
+                    element_id, &media, &placed, &video_md5, &thumb, *width, *height,
+                )
             }
-            Element::File { name, url, size } => {
+            Element::File {
+                name,
+                url,
+                size,
+                folder,
+            } => {
                 let source = pick_source(url.as_deref(), Some(name.as_str()), "文件")?;
                 let media = self
                     .media_file(&source, media::Kind::File, Some(name.as_str()))
                     .await?;
-                file_element(element_id, &media, name, *size)
+                file_element(
+                    element_id,
+                    &media,
+                    name,
+                    *size,
+                    folder.as_deref().unwrap_or_default(),
+                )
             }
             Element::Reply { id } => self.reply_element(element_id, id, contact, peer).await?,
             Element::Json { data } | Element::Xml { data } => ark_element(element_id, data),
@@ -2803,6 +3723,61 @@ impl Driver {
         Ok(placed)
     }
 
+    /// 让客户端给视频抽一帧当封面。
+    ///
+    /// 内核上传视频时封面要跟着一起传，缺了封面直接回 `rich media transfer failed`，
+    /// 所以这一步失败就得停。抽帧是客户端的活：`createThumbnailImage` 读得懂视频、
+    /// 按给定上限缩放，我们不碰解码。
+    async fn video_thumb(&self, media: &MediaFile, placed: &str) -> Result<VideoThumb> {
+        let path = thumb_path(placed, &media.md5);
+        let out = path.to_string_lossy().into_owned();
+        // 客户端放置时只建了 `Ori` 那半边，`Thumb` 目录得自己建
+        if let Some(dir) = path.parent() {
+            let dir = dir.to_path_buf();
+            tokio::task::spawn_blocking(move || std::fs::create_dir_all(&dir))
+                .await
+                .map_err(|why| Error::Protocol(format!("建视频封面目录失败: {why}")))??;
+        }
+        let raw = self
+            .call(
+                "util",
+                &["createThumbnailImage"],
+                json!([
+                    THUMB_SERVICE,
+                    placed,
+                    &out,
+                    { "width": THUMB_LIMIT, "height": THUMB_LIMIT },
+                    "png",
+                    Value::Null,
+                ]),
+            )
+            .await?;
+        let code = raw.get("result").and_then(Value::as_i64).unwrap_or(-1);
+        if code != 0 {
+            return Err(Error::Protocol(format!(
+                "客户端抽不出视频封面: result={code} {}",
+                text(raw.get("errMsg"))
+            )));
+        }
+        let probe = path.clone();
+        let (size, md5) =
+            tokio::task::spawn_blocking(move || (media::size_of(&probe), media::md5_of(&probe)))
+                .await
+                .map_err(|why| Error::Protocol(format!("读视频封面失败: {why}")))?;
+        if size == 0 {
+            return Err(Error::Protocol(format!("客户端没写出视频封面: {out}")));
+        }
+        // 封面是按视频原始分辨率抽的，它的宽高就是视频宽高；量尺寸也交给客户端的解码器
+        let (width, height) = self.image_size(&path).await;
+        Ok(VideoThumb {
+            path: out,
+            md5,
+            size,
+            width,
+            height,
+        })
+    }
+
     async fn pic_element(
         &self,
         element_id: String,
@@ -2922,6 +3897,20 @@ struct MediaFile {
     md5: String,
 }
 
+/// 视频封面：客户端抽出来的一帧。
+///
+/// 内核上传视频时封面要一起传，路径、指纹、大小、宽高缺一样都回
+/// `rich media transfer failed`。
+struct VideoThumb {
+    /// 客户端数据目录里的封面路径（`Thumb\<视频 md5>_0.png`）
+    path: String,
+    md5: String,
+    size: u64,
+    /// 封面宽高：按原始分辨率抽的，也就是视频宽高
+    width: u32,
+    height: u32,
+}
+
 impl MediaFile {
     fn file_name(&self) -> String {
         self.path
@@ -3037,20 +4026,43 @@ fn market_face_element(
     })
 }
 
+/// 视频封面的落脚点。
+///
+/// 客户端把视频原件放在 `…\Video\<月>\Ori\<md5>.mp4`，封面按约定放在隔壁
+/// `Thumb\<md5>_0.png`。放置路径是客户端给的，照着它的目录换成 `Thumb`；
+/// 认不出 `Ori` 就直接放同一目录。
+fn thumb_path(placed: &str, md5: &str) -> PathBuf {
+    let placed = Path::new(placed);
+    let dir = placed.parent().unwrap_or_else(|| Path::new(""));
+    let dir = match dir.file_name().and_then(|name| name.to_str()) {
+        Some("Ori") => dir.parent().unwrap_or(dir).join("Thumb"),
+        _ => dir.to_path_buf(),
+    };
+    dir.join(format!("{md5}_0.png"))
+}
+
 /// 视频元素。`filePath` 要给客户端数据目录里那份，`videoMd5` 是文件指纹（小写）；
-/// 宽高用调用方给的（OneBot 的 video 段可以带），没给就留 0 —— 客户端没对外暴露
-/// 读本地视频宽高/时长的接口，缩略图由内核自己抽帧生成。
+/// 封面四件套（`thumbPath`/`thumbMd5`/`thumbSize`/`thumbWidth`/`thumbHeight`）缺一样
+/// 内核就回 `rich media transfer failed`。宽高以量出来的封面为准，调用方给的只在
+/// 量不到时兜底；`fileTime` 是时长（秒），客户端没有读本地视频时长的接口，只能留 0。
 fn video_element(
     element_id: String,
     media: &MediaFile,
     placed: &str,
     video_md5: &str,
+    thumb: &VideoThumb,
     width: Option<u32>,
     height: Option<u32>,
 ) -> Value {
-    let (width, height) = match (width, height) {
-        (Some(width), Some(height)) if width > 0 && height > 0 => (width, height),
-        _ => (0, 0),
+    let width = if thumb.width > 0 {
+        thumb.width
+    } else {
+        width.unwrap_or(0)
+    };
+    let height = if thumb.height > 0 {
+        thumb.height
+    } else {
+        height.unwrap_or(0)
     };
     json!({
         "elementType": 5,
@@ -3061,7 +4073,9 @@ fn video_element(
             "fileSize": media.size.to_string(),
             "videoMd5": video_md5,
             "videoUrl": "",
-            "thumbPath": { "$map": {} },
+            "thumbPath": { "$map": { "0": &thumb.path } },
+            "thumbMd5": &thumb.md5,
+            "thumbSize": thumb.size,
             "thumbWidth": width,
             "thumbHeight": height,
             "fileTime": 0,
@@ -3069,19 +4083,26 @@ fn video_element(
     })
 }
 
-fn file_element(element_id: String, media: &MediaFile, name: &str, size: Option<u64>) -> Value {
+/// 文件元素的形状对齐 NapCat：只给文件名、所在文件夹、本地路径与大小。
+///
+/// 多写 `fileUuid`/`fileSubId`/`fileBizId`/`file10MMd5` 这些字段时，内核会把
+/// `sendMsg` 的 Promise 一直挂着不兑现（消息其实已经发出去，调用方却等到桥超时），
+/// 所以只留客户端真正用到的这四个字段。`folderId` 是群文件所在文件夹，空串是根目录。
+fn file_element(
+    element_id: String,
+    media: &MediaFile,
+    name: &str,
+    size: Option<u64>,
+    folder: &str,
+) -> Value {
     json!({
         "elementType": 3,
         "elementId": element_id,
         "fileElement": {
-            "filePath": media.path.to_string_lossy(),
             "fileName": if name.is_empty() { media.file_name() } else { name.to_string() },
+            "folderId": folder,
+            "filePath": media.path.to_string_lossy(),
             "fileSize": size.unwrap_or(media.size).to_string(),
-            "fileUuid": "",
-            "fileSubId": "",
-            "fileBizId": Value::Null,
-            "file10MMd5": media.md5,
-            "fileNameExt": "",
         }
     })
 }
@@ -3236,6 +4257,44 @@ fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|gap| gap.as_millis() as i64)
         .unwrap_or(0)
+}
+
+/// 内核报上来的发送终态。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SendStatus {
+    /// 发出去了：2 成功、3 成功（暂无会话内序号）
+    Ok,
+    /// 0 发送失败
+    Failed,
+}
+
+/// 从一帧桥事件里认出「我们这条消息」的发送终态。
+///
+/// `onMsgInfoListUpdate` 成批推消息对象，每条带 `msgId` 与 `sendStatus`：
+/// 0 失败、1 发送中、2 成功、3 成功（暂无序号）。没落定就返回 `None` 接着等。
+fn send_status(payload: &Value, msg_id: &str) -> Option<SendStatus> {
+    if payload.get("kind").and_then(Value::as_str) != Some("event")
+        || payload.get("name").and_then(Value::as_str) != Some("onMsgInfoListUpdate")
+    {
+        return None;
+    }
+    let data = payload.get("data")?;
+    let list = match data {
+        Value::Array(list) => list.as_slice(),
+        single => std::slice::from_ref(single),
+    };
+    for item in list {
+        if text(item.get("msgId")) != msg_id {
+            continue;
+        }
+        return match int(item.get("sendStatus")) {
+            Some(2) | Some(3) => Some(SendStatus::Ok),
+            Some(0) => Some(SendStatus::Failed),
+            // 1 是还在发，其余值不认识：都当没落定
+            _ => None,
+        };
+    }
+    None
 }
 
 /// 好友名单摊平：回调按分类下发且分类可以嵌套，人都在 `buddyList` 里。
@@ -3542,11 +4601,19 @@ mod tests {
 
     #[test]
     fn 视频与文件元素带出路径与大小() {
+        let thumb = VideoThumb {
+            path: "C:/data/video/Thumb/abc123_0.png".into(),
+            md5: "thumbmd5".into(),
+            size: 4096,
+            width: 620,
+            height: 438,
+        };
         let video = video_element(
             "11".into(),
             &media("a.mp4", 2048),
-            "C:/data/video/a.mp4",
+            "C:/data/video/Ori/a.mp4",
             "abc123",
+            &thumb,
             None,
             None,
         );
@@ -3556,19 +4623,60 @@ mod tests {
         // 路径用客户端数据目录里那份，不是源文件路径
         assert_eq!(
             video["videoElement"]["filePath"],
-            json!("C:/data/video/a.mp4")
+            json!("C:/data/video/Ori/a.mp4")
         );
         // 上传对账的文件指纹必须带上，缺了内核回 rich media transfer failed
         assert_eq!(video["videoElement"]["videoMd5"], json!("abc123"));
+        // 封面四件套同样缺不得：路径（Map 里的 0 号键）、指纹、大小、宽高
+        assert_eq!(
+            video["videoElement"]["thumbPath"]["$map"]["0"],
+            json!("C:/data/video/Thumb/abc123_0.png")
+        );
+        assert_eq!(video["videoElement"]["thumbMd5"], json!("thumbmd5"));
+        assert_eq!(video["videoElement"]["thumbSize"], json!(4096));
+        // 宽高以封面量出来的为准，调用方给的只在量不到时兜底
+        assert_eq!(video["videoElement"]["thumbWidth"], json!(620));
+        assert_eq!(video["videoElement"]["thumbHeight"], json!(438));
+        let unmeasured = video_element(
+            "12".into(),
+            &media("a.mp4", 2048),
+            "C:/data/video/Ori/a.mp4",
+            "abc123",
+            &VideoThumb {
+                width: 0,
+                height: 0,
+                ..thumb
+            },
+            Some(320),
+            Some(240),
+        );
+        assert_eq!(unmeasured["videoElement"]["thumbWidth"], json!(320));
+        assert_eq!(unmeasured["videoElement"]["thumbHeight"], json!(240));
 
-        let file = file_element("12".into(), &media("b.bin", 1024), "改个名.txt", Some(99));
+        // 封面路径按客户端的目录约定：Ori 换成隔壁的 Thumb，名字是 <md5>_0.png
+        assert_eq!(
+            thumb_path("C:/data/Video/2026-12/Ori/abc123.mp4", "abc123"),
+            PathBuf::from("C:/data/Video/2026-12/Thumb/abc123_0.png")
+        );
+        assert_eq!(
+            thumb_path("C:/tmp/abc123.mp4", "abc123"),
+            PathBuf::from("C:/tmp/abc123_0.png")
+        );
+
+        let file = file_element(
+            "12".into(),
+            &media("b.bin", 1024),
+            "改个名.txt",
+            Some(99),
+            "",
+        );
         assert_eq!(file["elementType"], json!(3));
         assert_eq!(file["fileElement"]["fileName"], json!("改个名.txt"));
         assert_eq!(file["fileElement"]["fileSize"], json!("99"));
-        assert_eq!(file["fileElement"]["file10MMd5"], json!("md5-hex"));
+        assert_eq!(file["fileElement"]["folderId"], json!(""));
 
         // 没给名字就退回文件名，没给大小就用实际大小
-        let unnamed = file_element("13".into(), &media("b.bin", 1024), "", None);
+        let unnamed = file_element("13".into(), &media("b.bin", 1024), "", None, "");
         assert_eq!(unnamed["fileElement"]["fileName"], json!("b.bin"));
         assert_eq!(unnamed["fileElement"]["fileSize"], json!("1024"));
     }

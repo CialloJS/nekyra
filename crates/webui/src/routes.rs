@@ -7,14 +7,15 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Multipart, Path, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use futures_util::Stream;
-use nekyra_core::{ContactId, Element, QqntApi, RECENT_MAX};
+use nekyra_core::{ContactId, Element, Error, QqntApi, RECENT_MAX};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::broadcast;
 
 use crate::hub::{ContactsSnapshot, Hub};
@@ -306,6 +307,85 @@ pub async fn send(State(state): State<AppState>, Json(body): Json<SendBody>) -> 
         }
         Err(error) => fail(error),
     }
+}
+
+/// 戳一戳。
+pub async fn poke(State(state): State<AppState>, Json(body): Json<PokeBody>) -> Response {
+    let Some(contact) = contact_of(&body.scene, body.peer) else {
+        return bad_request("scene 只能是 private 或 group");
+    };
+    if body.user <= 0 {
+        return bad_request("要指定戳谁");
+    }
+    match state.api.poke(contact, body.user).await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(error) => fail(error),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct PokeBody {
+    pub scene: String,
+    pub peer: i64,
+    /// 戳谁：私聊就是对方，群里要指到具体成员
+    pub user: i64,
+}
+
+/// 收一个文件到系统临时目录：网页选了图片或文件先传到这里，
+/// 拿到服务器上的路径再当消息元素发出去。
+///
+/// 只落在 `%TEMP%/nekyra-upload/` 下，跟消息历史的存储无关；
+/// 名字前缀加毫秒时间戳，同名文件互相覆盖不了。
+pub async fn upload(mut multipart: Multipart) -> Response {
+    let mut field = match multipart.next_field().await {
+        Ok(Some(field)) => field,
+        Ok(None) => return bad_request("没有收到文件"),
+        Err(error) => return bad_request(&format!("上传数据不对: {error}")),
+    };
+    // 原始文件名只留文件名那一段，路径分隔符剥掉，防着客户端构造怪名字
+    let raw = field
+        .file_name()
+        .map(|name| name.replace(['\\', '/'], "_"))
+        .unwrap_or_else(|| "file".to_string());
+    let name = if raw.is_empty() {
+        "file".to_string()
+    } else {
+        raw
+    };
+    let path = std::env::temp_dir()
+        .join("nekyra-upload")
+        .join(format!("{}-{}", now_ms(), name));
+
+    let mut file = match tokio::fs::File::create(&path).await {
+        Ok(file) => file,
+        Err(error) => return fail(Error::Io(error)),
+    };
+    let mut size: u64 = 0;
+    loop {
+        match field.chunk().await {
+            Ok(Some(chunk)) => {
+                size += chunk.len() as u64;
+                if let Err(error) = file.write_all(&chunk).await {
+                    return fail(Error::Io(error));
+                }
+            }
+            Ok(None) => break,
+            Err(error) => return bad_request(&format!("上传中断: {error}")),
+        }
+    }
+    if size == 0 {
+        return bad_request("文件是空的");
+    }
+    let shown = path.display().to_string();
+    Json(json!({ "path": shown, "name": name, "size": size })).into_response()
+}
+
+/// 当前毫秒时刻：给上传文件的名字盖戳用。
+fn now_ms() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|span| span.as_millis())
+        .unwrap_or(0)
 }
 
 /// 事件流：总线来什么推什么。
