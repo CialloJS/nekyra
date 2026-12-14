@@ -59,6 +59,8 @@ cargo build --release
 docker compose up -d
 ```
 
+默认拉 GHCR 成品镜像，开箱即用；想从源码构建就注释掉 compose 里的 `image`、取消注释 `build: .`。
+
 **方式二：docker run**
 
 ```bash

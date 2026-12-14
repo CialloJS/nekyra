@@ -1,7 +1,8 @@
 services:
   nekyra:
-    build: .
-    image: nekyra:local
+    # 默认拉 GHCR 成品镜像，开箱即用；想从源码构建就注释掉 image、取消注释 build
+    image: ghcr.io/ciallojs/nekyra:latest
+    # build: .
     container_name: nekyra
     restart: unless-stopped
     ports:
