@@ -49,12 +49,64 @@ cargo build --release
 
 ## Docker
 
-镜像内置 QQNT Linux 客户端与虚拟屏，开箱即用（`docker compose up -d`，或从 GHCR 拉 `ghcr.io/<owner>/nekyra`）：
+镜像内置 QQNT Linux 客户端与虚拟屏（Xvfb），无需本机安装 QQ 即可运行。
 
-- 首次启动会在卷里生成 `/data/config.toml`：监听 `0.0.0.0`、客户端路径 `/opt/QQ/qq`、启动参数带 `--no-sandbox --disable-dev-shm-usage --disable-gpu`
-- 浏览器打开 `http://localhost:5701` 扫码登录；配置与客户端 profile 都在 `/data` 卷里，重建容器不丢登录
-- 官方 QQ deb 地址随版本变，换版本时 `docker build --build-arg QQ_DEB_URL=... .`
-- 容器内监听的是 `0.0.0.0`，`onebot.http.token` / `webui.token` 务必设上
+### 快速开始
+
+**方式一：docker compose（推荐）**
+
+```bash
+docker compose up -d
+```
+
+**方式二：docker run**
+
+```bash
+docker run -d --name nekyra \
+  -p 5700:5700 -p 5701:5701 \
+  -v nekyra-data:/data \
+  ghcr.io/ciallojs/nekyra:latest
+```
+
+> GHCR 镜像随每次发版自动构建；也可以自己从源码构建：`docker build -t nekyra .`
+
+### 登录与使用
+
+1. 浏览器打开 `http://localhost:5701`（网页控制台），扫码登录
+2. 端口映射：
+
+| 容器端口 | 用途 |
+|---|---|
+| `5700` | OneBot HTTP API（`/ws` 同时是正向 WebSocket） |
+| `5701` | 网页控制台 |
+
+### 数据与配置
+
+- 所有数据都落在 `/data` 卷里：`config.toml`、客户端 profile、登录态，重建容器不丢登录
+- 首次启动会自动生成 `/data/config.toml`，容器相关的几项已替你改好：监听 `0.0.0.0`、客户端路径 `/opt/QQ/qq`、启动参数带 `--no-sandbox --disable-dev-shm-usage --disable-gpu`
+- 想改配置直接编辑宿主卷里的文件（`docker volume inspect nekyra-data` 可查卷位置），改完 `docker restart nekyra` 生效
+
+### 环境变量
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `NEKYRA_CONFIG` | `/data/config.toml` | 配置文件路径 |
+| `NEKYRA_QQ_EXE` | 自动探测 `/opt/QQ/qq` | 客户端可执行文件路径（仅首次生成配置时生效） |
+| `NEKYRA_BIN` | `/app/nekyra` | 主程序路径，一般不用改 |
+
+### 常用命令
+
+```bash
+docker logs -f nekyra          # 看日志
+docker restart nekyra          # 改完配置后重启
+docker exec -it nekyra sh      # 进容器排查
+docker compose down            # 停止（卷里的数据保留）
+```
+
+### 注意事项
+
+- 容器内监听的是 `0.0.0.0`，对外暴露前务必设 `onebot.http.token` / `webui.token`
+- 官方 QQ deb 地址随版本变，换版本时自己构建：`docker build --build-arg QQ_DEB_URL=<deb地址> .`
 
 ## 配置速览
 
