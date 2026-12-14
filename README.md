@@ -47,6 +47,15 @@ cargo build --release
 | `5700` | OneBot HTTP API（`/ws` 同时是正向 WebSocket） |
 | `5701` | 网页控制台 |
 
+## Docker
+
+镜像内置 QQNT Linux 客户端与虚拟屏，开箱即用（`docker compose up -d`，或从 GHCR 拉 `ghcr.io/<owner>/nekyra`）：
+
+- 首次启动会在卷里生成 `/data/config.toml`：监听 `0.0.0.0`、客户端路径 `/opt/QQ/qq`、启动参数带 `--no-sandbox --disable-dev-shm-usage --disable-gpu`
+- 浏览器打开 `http://localhost:5701` 扫码登录；配置与客户端 profile 都在 `/data` 卷里，重建容器不丢登录
+- 官方 QQ deb 地址随版本变，换版本时 `docker build --build-arg QQ_DEB_URL=... .`
+- 容器内监听的是 `0.0.0.0`，`onebot.http.token` / `webui.token` 务必设上
+
 ## 配置速览
 
 全部配置项都在首次运行自动生成的 `config.toml` 里，带完整注释；常用的几项：

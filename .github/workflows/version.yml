@@ -139,16 +139,18 @@ jobs:
           git push origin "v$next"
 
           # 八、唤起构建：GITHUB_TOKEN 推的 tag 不会触发 on.push.tags
-          for i in 1 2 3; do
-            if gh workflow run release.yml --ref "v$next" --repo "$GITHUB_REPOSITORY"; then
-              break
-            fi
-            echo "唤起构建失败，5 秒后重试（$i/3）"
-            sleep 5
+          for wf in release.yml docker.yml; do
+            for i in 1 2 3; do
+              if gh workflow run "$wf" --ref "v$next" --repo "$GITHUB_REPOSITORY"; then
+                break
+              fi
+              echo "唤起 $wf 失败，5 秒后重试（$i/3）"
+              sleep 5
+            done
           done
 
           {
             echo '## 版本发布'
             echo ''
-            echo "已发布 \`v$next\`（$bump 进位），release.yml 正在构建各平台产物。"
+            echo "已发布 \`v$next\`（$bump 进位），release.yml 正在构建各平台产物，docker.yml 正在打镜像。"
           } >> "$GITHUB_STEP_SUMMARY"

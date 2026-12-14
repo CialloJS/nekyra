@@ -1,0 +1,12 @@
+# 构建上下文里不要的东西：本地产物、依赖、前端产物（镜像里重新构建）
+target
+webui/node_modules
+webui/dist
+.git
+.github
+.tmp
+cache
+.screenshots
+config.toml
+*.zip
+*.tar.gz

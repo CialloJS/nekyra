@@ -1,0 +1,17 @@
+services:
+  nekyra:
+    build: .
+    image: nekyra:local
+    container_name: nekyra
+    restart: unless-stopped
+    ports:
+      - "5700:5700" # OneBot HTTP API（/ws 同时是正向 WebSocket）
+      - "5701:5701" # 网页控制台（扫码、账号、调试台、日志）
+    volumes:
+      - nekyra-data:/data # config.toml 与客户端 profile
+    # 官方 deb 装在 /opt/QQ，一般不用改；装在别处时再打开下面两行
+    # environment:
+    #   NEKYRA_QQ_EXE: /opt/QQ/qq
+
+volumes:
+  nekyra-data:
