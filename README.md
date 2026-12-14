@@ -53,7 +53,9 @@ cargo build --release
 
 ### 快速开始
 
-**方式一：docker compose（推荐）**
+**方式一：docker compose（推荐，需先 clone 项目）**
+
+在项目目录里执行（compose 读的是当前目录的 `docker-compose.yml`）：
 
 ```bash
 docker compose up -d
@@ -61,7 +63,7 @@ docker compose up -d
 
 默认拉 GHCR 成品镜像，开箱即用；想从源码构建就注释掉 compose 里的 `image`、取消注释 `build: .`。
 
-**方式二：docker run**
+**方式二：docker run（无需项目文件，任何目录都能跑）**
 
 ```bash
 docker run -d --name nekyra \
