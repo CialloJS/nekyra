@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.2.2](https://github.com/CialloJS/nekyra/compare/v1.2.1...v1.2.2) (2026-12-14)
+
+### 修复
+
+- fix: 换用有效的 QQ deb 官方直链并加存档镜像兜底
+
 ## [1.2.1](https://github.com/CialloJS/nekyra/compare/v1.2.0...v1.2.1) (2026-12-14)
 
 ### 修复
