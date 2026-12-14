@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.3.0](https://github.com/CialloJS/nekyra/compare/v1.2.2...v1.3.0) (2026-12-14)
+
+### 新功能
+
+- feat: 图片视频自动获取尺寸并补齐账号状态类接口
+
 ## [1.2.2](https://github.com/CialloJS/nekyra/compare/v1.2.1...v1.2.2) (2026-12-14)
 
 ### 修复
