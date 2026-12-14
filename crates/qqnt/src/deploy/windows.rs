@@ -154,6 +154,23 @@ fn normalize(text: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// 留空时按常见安装位置探测客户端：QQNT 默认装在当前用户目录，个别装进 Program Files。
+pub fn detect_exe() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        candidates.push(
+            PathBuf::from(local)
+                .join("Programs")
+                .join("Tencent")
+                .join("QQNT")
+                .join("QQ.exe"),
+        );
+    }
+    candidates.push(PathBuf::from(r"C:\Program Files\Tencent\QQNT\QQ.exe"));
+    candidates.push(PathBuf::from(r"C:\Program Files (x86)\Tencent\QQNT\QQ.exe"));
+    candidates.into_iter().find(|path| path.is_file())
+}
+
 /// 客户端自己的数据目录：与用户那个 QQ 的 profile 完全分开。
 ///
 /// 配置留空时落在 `%APPDATA%\nekyra\qqnt`。这份目录同时充当「自己人」的凭证：

@@ -56,6 +56,14 @@ const SIGTERM: i32 = 15;
 /// 不走就强杀。
 const SIGKILL: i32 = 9;
 
+/// 留空时按常见安装位置探测客户端：官方 deb 装在 `/opt/QQ`。
+pub fn detect_exe() -> Option<PathBuf> {
+    ["/opt/QQ/qq", "/opt/qq/qq"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|path| path.is_file())
+}
+
 /// 客户端自己的数据目录：与用户那个 QQ 的 profile 完全分开。
 ///
 /// 配置留空时落在 `$XDG_CONFIG_HOME/nekyra/qqnt`（默认 `~/.config`）。

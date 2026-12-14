@@ -114,7 +114,14 @@ impl Qqnt {
     /// 走到这里只说明「路通了」，客户端多半还停在登录页。登录由调用方
     /// 按配置推进，事件要等登录成功后 `start_events` 才开始搬。
     pub async fn connect(cfg: &QqntConfig) -> Result<Self> {
-        let exe = PathBuf::from(cfg.exe.trim());
+        // 留空则按常见安装位置探测；探测不到再报错，提示手动填
+        let exe = if cfg.exe.trim().is_empty() {
+            deploy::detect_exe().ok_or_else(|| {
+                Error::Qqnt("常见安装位置里没找到客户端，请在配置 qqnt.exe 里填写路径".into())
+            })?
+        } else {
+            PathBuf::from(cfg.exe.trim())
+        };
         if !exe.is_file() {
             return Err(Error::Qqnt(format!(
                 "配置的客户端路径不存在: {}",
