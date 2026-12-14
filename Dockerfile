@@ -26,8 +26,11 @@ RUN cargo build --release --locked --workspace
 # 三、运行镜像：Debian + QQNT Linux
 FROM debian:bookworm-slim
 
-# 官方 deb 地址随版本变，换版本时用 --build-arg QQ_DEB_URL=... 覆盖
-ARG QQ_DEB_URL=https://dldir1v6.qq.com/qqfile/qq/QQNT/Linux/QQ_3.2.18_250626_amd64_01.deb
+# 官方 deb 直链（3.2.36 对应客户端 NT 9.9.38，与本项目实测版本一致）。
+# 该 CDN 只对国内网络开放，CI（海外）下不动；QQ_DEB_MIRROR 是 GitHub 上的存档镜像兜底。
+# 换别的版本时 --build-arg QQ_DEB_URL=... 覆盖即可。
+ARG QQ_DEB_URL=https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/94678ac2/QQ_3.2.36_261202_amd64_01.deb
+ARG QQ_DEB_MIRROR=https://github.com/Rodert/qq-versions/releases/download/qq-packages-20260813-1d08f1d4/QQ_3.2.32_260812_amd64_01.deb
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -39,7 +42,7 @@ RUN apt-get update \
       libgbm1 libasound2 libnss3 libxss1 libxtst6 libgtk-3-0 libnotify4 libsecret-1-0 \
       libxshmfence1 libcups2 libdrm2 libxcomposite1 libxdamage1 libxrandr2 libxkbcommon0 \
       libpango-1.0-0 libcairo2 \
-    && curl -fsSL -o /tmp/qq.deb "$QQ_DEB_URL" \
+    && curl -fsSL -o /tmp/qq.deb "$QQ_DEB_URL" || curl -fsSL -o /tmp/qq.deb "$QQ_DEB_MIRROR" \
     && apt-get install -y --no-install-recommends /tmp/qq.deb \
     && rm -f /tmp/qq.deb \
     && rm -rf /var/lib/apt/lists/*

@@ -110,7 +110,7 @@ docker compose down            # 停止（卷里的数据保留）
 ### 注意事项
 
 - 容器内监听的是 `0.0.0.0`，对外暴露前务必设 `onebot.http.token` / `webui.token`
-- 官方 QQ deb 地址随版本变，换版本时自己构建：`docker build --build-arg QQ_DEB_URL=<deb地址> .`
+- 镜像默认装 QQ Linux 3.2.36（对应客户端 NT 9.9.38，与本项目实测版本一致）。换版本时自己构建：`docker build --build-arg QQ_DEB_URL=<deb地址> .`；官方 CDN 只对国内网络开放，CI 里会自动退到 GitHub 存档镜像兜底
 
 ## 配置速览
 

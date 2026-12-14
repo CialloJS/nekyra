@@ -46,3 +46,27 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # 构建结束后补一份中文摘要（build-push-action 自己那份是英文的，改不了）
+      - name: 写构建摘要
+        if: always()
+        run: |
+          if [ "${{ job.status }}" = success ]; then
+            状态='✅ 构建成功'
+            说明='拉取即可用：`docker pull ${image}`'
+          else
+            状态='❌ 构建失败'
+            说明='常见原因：QQ deb 下载地址失效（Dockerfile 里的 QQ_DEB_URL），点上面的 Build 记录看详细日志'
+          fi
+          {
+            echo "## Docker 镜像构建"
+            echo ''
+            echo "| 项目 | 值 |"
+            echo '|---|---|'
+            echo "| 结果 | $状态 |"
+            echo "| 版本 | ${{ github.ref_name }} |"
+            echo "| 镜像 | \`${image}\` |"
+            echo "| 标签 | \`${{ github.ref_name }}\`、\`latest\` |"
+            echo ''
+            echo "$说明"
+          } >> "$GITHUB_STEP_SUMMARY"
