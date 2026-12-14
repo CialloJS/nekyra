@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.2.1](https://github.com/CialloJS/nekyra/compare/v1.2.0...v1.2.1) (2026-12-14)
+
+### 修复
+
+- fix: qqnt.exe 留空时按常见安装位置自动探测客户端
+
 ## [1.2.0](https://github.com/CialloJS/nekyra/compare/v1.1.0...v1.2.0) (2026-12-13)
 
 
