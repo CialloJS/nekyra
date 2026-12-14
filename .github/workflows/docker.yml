@@ -52,21 +52,21 @@ jobs:
         if: always()
         run: |
           if [ "${{ job.status }}" = success ]; then
-            状态='✅ 构建成功'
-            说明='拉取即可用：`docker pull ${image}`'
+            status='✅ 构建成功'
+            note='拉取即可用：`docker pull ${{ steps.meta.outputs.image }}`'
           else
-            状态='❌ 构建失败'
-            说明='常见原因：QQ deb 下载地址失效（Dockerfile 里的 QQ_DEB_URL），点上面的 Build 记录看详细日志'
+            status='❌ 构建失败'
+            note='常见原因：QQ deb 下载地址失效（Dockerfile 里的 QQ_DEB_URL），点上面的 Build 记录看详细日志'
           fi
           {
             echo "## Docker 镜像构建"
             echo ''
             echo "| 项目 | 值 |"
             echo '|---|---|'
-            echo "| 结果 | $状态 |"
+            echo "| 结果 | $status |"
             echo "| 版本 | ${{ github.ref_name }} |"
-            echo "| 镜像 | \`${image}\` |"
+            echo "| 镜像 | \`${{ steps.meta.outputs.image }}\` |"
             echo "| 标签 | \`${{ github.ref_name }}\`、\`latest\` |"
             echo ''
-            echo "$说明"
+            echo "$note"
           } >> "$GITHUB_STEP_SUMMARY"
