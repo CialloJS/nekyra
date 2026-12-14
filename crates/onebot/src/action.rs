@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
 use serde_json::{Value, json};
 
@@ -57,6 +57,12 @@ pub struct Router {
     self_id: Arc<AtomicI64>,
     /// 上报体里 `message` 的形态：数组还是 CQ 码字符串
     format: Format,
+    /// 启动时刻（unix 秒）：`get_status` 的 `stat.start_time`
+    start_time: i64,
+    /// 已发出的消息条数
+    sent: AtomicU64,
+    /// 已收到的消息条数
+    recv: AtomicU64,
 }
 
 impl Router {
@@ -65,6 +71,9 @@ impl Router {
             api,
             self_id: Arc::new(AtomicI64::new(0)),
             format,
+            start_time: unix_now(),
+            sent: AtomicU64::new(0),
+            recv: AtomicU64::new(0),
         }
     }
 
@@ -79,6 +88,16 @@ impl Router {
     /// 上报形态。配置项 `onebot.post_format` 决定。
     pub fn format(&self) -> Format {
         self.format
+    }
+
+    /// 发出一条消息后记一笔。
+    pub fn count_sent(&self) {
+        self.sent.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// 收到一条消息后记一笔。
+    pub fn count_recv(&self) {
+        self.recv.fetch_add(1, Ordering::Relaxed);
     }
 
     pub async fn handle(&self, request: &Value) -> Value {
@@ -135,7 +154,10 @@ impl Router {
             "get_friend_msg_history" => self.history(Scene::Private, params).await,
 
             // 三、账号与名单
-            "get_login_info" => Ok(serde_json::to_value(self.api.login_info().await?)?),
+            "get_login_info" => {
+                let account = self.api.login_info().await?;
+                Ok(json!({ "user_id": account.uin, "nickname": account.nickname }))
+            }
             "get_friend_list" => Ok(friends(&self.api.friend_list().await?)),
             "get_group_list" => Ok(groups(&self.api.group_list().await?)),
             "get_stranger_info" => {
@@ -260,7 +282,16 @@ impl Router {
             // 七、能力自检：两类媒体都能发
             "can_send_image" | "can_send_record" => Ok(json!({ "yes": true })),
 
-            "get_status" => Ok(json!({ "online": true, "good": true })),
+            "get_status" => Ok(json!({
+                "online": true,
+                "good": true,
+                // go-cqhttp 的扩展字段：下游（Yunzai 等）从 stat 里读运行统计
+                "stat": {
+                    "start_time": self.start_time,
+                    "sent_msg_cnt": self.sent.load(Ordering::Relaxed),
+                    "recv_msg_cnt": self.recv.load(Ordering::Relaxed),
+                },
+            })),
             "get_version_info" => Ok(json!({
                 "app_name": "nekyra",
                 "app_version": env!("CARGO_PKG_VERSION"),
@@ -304,6 +335,7 @@ impl Router {
         };
         let elements = parse_message(params.get("message").unwrap_or(&Value::Null))?;
         let message_id = self.api.send(ContactId { scene, peer }, elements).await?;
+        self.count_sent();
         Ok(json!({ "message_id": message_id }))
     }
 
@@ -353,6 +385,7 @@ impl Router {
             .api
             .send_forward(ContactId { scene, peer }, nodes)
             .await?;
+        self.count_sent();
         Ok(json!({ "message_id": message_id, "forward_id": message_id }))
     }
 }
@@ -458,6 +491,14 @@ fn node_json(node: &ForwardNode) -> Value {
 
 fn param_int(params: &Value, key: &str) -> Result<i64> {
     int(params.get(key)).ok_or_else(|| Error::Protocol(format!("缺少参数 {key}")))
+}
+
+/// 当前 unix 秒。
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 fn param_str(params: &Value, key: &str) -> Result<String> {

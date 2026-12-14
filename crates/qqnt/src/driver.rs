@@ -11,6 +11,7 @@ use crate::bridge::Channel;
 use crate::forge;
 use crate::media;
 use crate::names;
+use crate::probe;
 use nekyra_core::{
     Account, Contact, ContactId, Element, Error, ForwardNode, LoginAccount, Message, QqntApi,
     RECENT_MAX, RecentContact, Result, Scene, Sender, Uin, flag, int, text, text_or_none,
@@ -2494,13 +2495,22 @@ impl Driver {
                 file,
                 summary,
                 sub_type,
+                width,
+                height,
             } => {
                 let source = pick_source(file.as_deref(), url.as_deref(), "图片")?;
                 let media = self
                     .media_file(&source, media::Kind::Image, file.as_deref())
                     .await?;
-                self.pic_element(element_id, &media, *sub_type, summary.as_deref())
-                    .await?
+                self.pic_element(
+                    element_id,
+                    &media,
+                    *sub_type,
+                    summary.as_deref(),
+                    *width,
+                    *height,
+                )
+                .await?
             }
             Element::Voice {
                 url,
@@ -2515,7 +2525,13 @@ impl Driver {
                 let seconds = duration.unwrap_or_else(|| media.guess_seconds());
                 self.ptt_element(element_id, &media, seconds).await?
             }
-            Element::Video { url, file, .. } => {
+            Element::Video {
+                url,
+                file,
+                width,
+                height,
+                ..
+            } => {
                 let source = pick_source(file.as_deref(), url.as_deref(), "视频")?;
                 let media = self
                     .media_file(&source, media::Kind::Video, file.as_deref())
@@ -2525,7 +2541,7 @@ impl Driver {
                 let name = media.file_name();
                 let placed = self.place_media(&media, 5, &name).await?;
                 let video_md5 = media::md5_of(&media.path);
-                video_element(element_id, &media, &placed, &video_md5)
+                video_element(element_id, &media, &placed, &video_md5, *width, *height)
             }
             Element::File { name, url, size } => {
                 let source = pick_source(url.as_deref(), Some(name.as_str()), "文件")?;
@@ -2772,17 +2788,25 @@ impl Driver {
         media: &MediaFile,
         sub_type: u8,
         summary: Option<&str>,
+        width: Option<u32>,
+        height: Option<u32>,
     ) -> Result<Value> {
         let name = media.file_name();
         let placed = self.place_media(media, 2, &name).await?;
+        // 调用方给了就用给的，没给就读文件头探测：宽高是 0 时客户端按 0×0 排版，
+        // 缩略图会糊成一小团
+        let (width, height) = match (width, height) {
+            (Some(width), Some(height)) if width > 0 && height > 0 => (width, height),
+            _ => probe::image(&media.path).unwrap_or((0, 0)),
+        };
         Ok(json!({
             "elementType": 2,
             "elementId": element_id,
             "picElement": {
                 "md5HexStr": media.md5,
                 "fileSize": media.size.to_string(),
-                "picWidth": 0,
-                "picHeight": 0,
+                "picWidth": width,
+                "picHeight": height,
                 "fileName": name,
                 "sourcePath": placed,
                 "original": true,
@@ -2993,8 +3017,21 @@ fn market_face_element(
 }
 
 /// 视频元素。`filePath` 要给客户端数据目录里那份，`videoMd5` 是文件指纹（小写）；
-/// 缩略图字段留空让内核自己抽帧生成。
-fn video_element(element_id: String, media: &MediaFile, placed: &str, video_md5: &str) -> Value {
+/// 宽高与时长尽量自己读 MP4 头填上（`thumbWidth`/`thumbHeight`/`fileTime`），
+/// 读不出就留 0，缩略图字段留空让内核自己抽帧生成。
+fn video_element(
+    element_id: String,
+    media: &MediaFile,
+    placed: &str,
+    video_md5: &str,
+    width: Option<u32>,
+    height: Option<u32>,
+) -> Value {
+    let (size, seconds) = probe::video(&media.path);
+    let (width, height) = match (width, height) {
+        (Some(width), Some(height)) if width > 0 && height > 0 => (width, height),
+        _ => size.unwrap_or((0, 0)),
+    };
     json!({
         "elementType": 5,
         "elementId": element_id,
@@ -3005,6 +3042,9 @@ fn video_element(element_id: String, media: &MediaFile, placed: &str, video_md5:
             "videoMd5": video_md5,
             "videoUrl": "",
             "thumbPath": { "$map": {} },
+            "thumbWidth": width,
+            "thumbHeight": height,
+            "fileTime": seconds.unwrap_or(0),
         }
     })
 }
@@ -3487,6 +3527,8 @@ mod tests {
             &media("a.mp4", 2048),
             "C:/data/video/a.mp4",
             "abc123",
+            None,
+            None,
         );
         assert_eq!(video["elementType"], json!(5));
         assert_eq!(video["videoElement"]["fileName"], json!("a.mp4"));

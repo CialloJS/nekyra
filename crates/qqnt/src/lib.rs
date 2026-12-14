@@ -13,6 +13,7 @@ pub mod forge;
 pub mod media;
 pub mod names;
 pub mod parse;
+pub mod probe;
 pub mod sysmsg;
 
 use std::path::PathBuf;

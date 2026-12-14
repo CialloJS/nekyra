@@ -72,10 +72,8 @@ async fn run(config: Config) -> nekyra_core::Result<()> {
         });
     }
 
-    // 每条事件在日志里留一行人话：协议体照旧走事件流，这里只管人看的那份
-    if config.onebot.log_events {
-        watch_events(bus.clone(), router.clone());
-    }
+    // 事件监听常驻：`get_status` 的消息计数要随时更新，逐条日志按配置开关
+    watch_events(bus.clone(), router.clone(), config.onebot.log_events);
 
     let onebot = config.onebot.clone();
     tokio::spawn(async move {
@@ -119,17 +117,28 @@ async fn run(config: Config) -> nekyra_core::Result<()> {
 }
 
 /// 把事件流抄一份到日志：每条一行，人扫一眼就知道发生了什么。
-fn watch_events(bus: Bus, router: Arc<Router>) {
+///
+/// 同时给 `get_status` 的 `stat.recv_msg_cnt` 计数：自己发的不算「收到」，
+/// 发出去时已经记在 `sent_msg_cnt` 里了。
+fn watch_events(bus: Bus, router: Arc<Router>, log: bool) {
     tokio::spawn(async move {
         let mut events = bus.subscribe();
         loop {
             match events.recv().await {
                 Ok(event) => {
+                    if let nekyra_core::Event::Message(message) = &*event {
+                        let self_id = router.self_id();
+                        if self_id == 0 || message.sender.uin != self_id {
+                            router.count_recv();
+                        }
+                    }
                     // 回填与快照只是补显示，不是「发生了一件事」，不占日志行
-                    if matches!(
-                        *event,
-                        nekyra_core::Event::History(_) | nekyra_core::Event::Recent(_)
-                    ) {
+                    if !log
+                        || matches!(
+                            *event,
+                            nekyra_core::Event::History(_) | nekyra_core::Event::Recent(_)
+                        )
+                    {
                         continue;
                     }
                     tracing::info!(target: "nekyra::event", "{}", nekyra_onebot::describe::event(&event, router.self_id()))

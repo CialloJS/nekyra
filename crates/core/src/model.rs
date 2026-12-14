@@ -171,6 +171,11 @@ pub enum Element {
         /// 0 普通图片 / 1 表情包
         #[serde(default)]
         sub_type: u8,
+        /// 像素宽。调用方给了就用给的，缺了由内核读文件头自动探测
+        #[serde(default)]
+        width: Option<u32>,
+        #[serde(default)]
+        height: Option<u32>,
     },
     /// 语音（OneBot 的 `record`）。
     Voice {
@@ -191,6 +196,11 @@ pub enum Element {
         file: Option<String>,
         #[serde(default)]
         summary: Option<String>,
+        /// 像素宽。调用方给了就用给的，缺了由内核解析 MP4 头自动探测
+        #[serde(default)]
+        width: Option<u32>,
+        #[serde(default)]
+        height: Option<u32>,
     },
     File {
         name: String,

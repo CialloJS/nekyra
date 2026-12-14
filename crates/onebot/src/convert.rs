@@ -277,15 +277,21 @@ fn segment(element: &Element) -> Value {
             file,
             summary,
             sub_type,
-        } => json!({
-            "type": "image",
-            "data": {
+            width,
+            height,
+        } => {
+            let mut data = json!({
                 "file": file.clone().unwrap_or_default(),
                 "url": url,
                 "summary": summary,
                 "sub_type": sub_type.to_string(),
+            });
+            if let (Some(width), Some(height)) = (width, height) {
+                data["width"] = json!(width.to_string());
+                data["height"] = json!(height.to_string());
             }
-        }),
+            json!({ "type": "image", "data": data })
+        }
         Element::Voice {
             url,
             file,
@@ -300,10 +306,24 @@ fn segment(element: &Element) -> Value {
                 "magic": if *magic { "1" } else { "0" },
             }
         }),
-        Element::Video { url, file, summary } => json!({
-            "type": "video",
-            "data": { "file": file.clone().unwrap_or_default(), "url": url, "summary": summary }
-        }),
+        Element::Video {
+            url,
+            file,
+            summary,
+            width,
+            height,
+        } => {
+            let mut data = json!({
+                "file": file.clone().unwrap_or_default(),
+                "url": url,
+                "summary": summary,
+            });
+            if let (Some(width), Some(height)) = (width, height) {
+                data["width"] = json!(width.to_string());
+                data["height"] = json!(height.to_string());
+            }
+            json!({ "type": "video", "data": data })
+        }
         Element::File { name, url, size } => json!({
             "type": "file",
             "data": { "file": name, "url": url, "file_size": size }
@@ -496,6 +516,8 @@ fn build(kind: &str, data: &Value) -> Option<Element> {
             file: opt("file"),
             summary: opt("summary"),
             sub_type: int(data.get("sub_type")).unwrap_or(0).clamp(0, 255) as u8,
+            width: int(data.get("width")).map(|v| v.max(0) as u32),
+            height: int(data.get("height")).map(|v| v.max(0) as u32),
         },
         "record" => Element::Voice {
             url: opt("url"),
@@ -507,6 +529,8 @@ fn build(kind: &str, data: &Value) -> Option<Element> {
             url: opt("url"),
             file: opt("file"),
             summary: opt("summary"),
+            width: int(data.get("width")).map(|v| v.max(0) as u32),
+            height: int(data.get("height")).map(|v| v.max(0) as u32),
         },
         "file" => Element::File {
             name: text_of("file"),
@@ -677,6 +701,7 @@ fn cq_body(element: &Element) -> String {
             file,
             summary,
             sub_type,
+            ..
         } => {
             push("file", &opt(file));
             push("url", &opt(url));
@@ -698,7 +723,9 @@ fn cq_body(element: &Element) -> String {
             }
             "record"
         }
-        Element::Video { url, file, summary } => {
+        Element::Video {
+            url, file, summary, ..
+        } => {
             push("file", &opt(file));
             push("url", &opt(url));
             push("summary", &opt(summary));
@@ -907,6 +934,8 @@ mod tests {
                 file: Some("b.png".into()),
                 summary: None,
                 sub_type: 0,
+                width: None,
+                height: None,
             },
         ];
         let cq = to_cq(&elements);
@@ -1039,7 +1068,7 @@ mod tests {
         ));
         assert!(matches!(
             &elements[4],
-            Element::Image { url: Some(url), file: Some(file), summary: Some(summary), sub_type: 1 }
+            Element::Image { url: Some(url), file: Some(file), summary: Some(summary), sub_type: 1, .. }
                 if url == "http://x/a.jpg" && file == "a.jpg" && summary == "[图片]"
         ));
         assert!(matches!(
@@ -1049,7 +1078,7 @@ mod tests {
         ));
         assert!(matches!(
             &elements[6],
-            Element::Video { url: Some(url), file: Some(file), summary: Some(summary) }
+            Element::Video { url: Some(url), file: Some(file), summary: Some(summary), .. }
                 if url == "http://x/a.mp4" && file == "a.mp4" && summary == "[视频]"
         ));
         assert!(matches!(

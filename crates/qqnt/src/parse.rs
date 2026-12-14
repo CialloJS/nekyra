@@ -733,6 +733,12 @@ fn element(item: &Value) -> Option<Element> {
                 sub_type: int(pic.get("picSubType"))
                     .unwrap_or(0)
                     .clamp(0, u8::MAX as i64) as u8,
+                width: int(pic.get("picWidth"))
+                    .map(|value| value.max(0) as u32)
+                    .filter(|value| *value > 0),
+                height: int(pic.get("picHeight"))
+                    .map(|value| value.max(0) as u32)
+                    .filter(|value| *value > 0),
             })
         }
         3 => {
@@ -759,6 +765,15 @@ fn element(item: &Value) -> Option<Element> {
                 url: text_or_none(video.get("videoUrl")),
                 file: text_or_none(video.get("filePath")),
                 summary: text_or_none(video.get("fileName")),
+                // 客户端把视频尺寸记在缩略图宽高里，认不到再退到通用字段名
+                width: int(video.get("thumbWidth"))
+                    .or_else(|| int(video.get("width")))
+                    .map(|value| value.max(0) as u32)
+                    .filter(|value| *value > 0),
+                height: int(video.get("thumbHeight"))
+                    .or_else(|| int(video.get("height")))
+                    .map(|value| value.max(0) as u32)
+                    .filter(|value| *value > 0),
             })
         }
         6 => {
@@ -841,6 +856,12 @@ fn element(item: &Value) -> Option<Element> {
                 file: text_or_none(gif.get("id")),
                 summary: None,
                 sub_type: 1,
+                width: int(gif.get("width"))
+                    .map(|value| value.max(0) as u32)
+                    .filter(|value| *value > 0),
+                height: int(gif.get("height"))
+                    .map(|value| value.max(0) as u32)
+                    .filter(|value| *value > 0),
             })
         }
         16 => {
