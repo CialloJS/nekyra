@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.5.0](https://github.com/CialloJS/nekyra/compare/v1.4.0...v1.5.0) (2026-12-15)
+
+### 新功能
+
+- feat: 优化客户端在线状态管理与WebUI窄屏适配
+
 ## [1.4.0](https://github.com/CialloJS/nekyra/compare/v1.3.0...v1.4.0) (2026-12-14)
 
 ### 新功能
