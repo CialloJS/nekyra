@@ -49,8 +49,10 @@ async fn run(config: Config) -> nekyra_core::Result<()> {
     let format = nekyra_onebot::convert::Format::parse(&config.onebot.post_format);
     let router = Arc::new(Router::new(api.clone(), format));
 
-    // 端点共享状态：网页控制台的调试台与节点热更都要拿到同一份
-    let app = Arc::new(App::new(router.clone(), bus.clone()));
+    // 端点共享状态：网页控制台的调试台与节点热更都要拿到同一份。
+    // 在线状态一并交过去：客户端一退出就断下游连接，客户端刚拉起还没登好时
+    // 也不放连接进来，免得下游的初始化请求全卡到超时
+    let app = Arc::new(App::new(router.clone(), bus.clone(), qqnt.online()));
 
     // 网页控制台：和登录流程共用一份 Hub，浏览器那侧才有二维码与账号
     let hub = nekyra_webui::Hub::new();
@@ -87,10 +89,13 @@ async fn run(config: Config) -> nekyra_core::Result<()> {
         let account = login::wait(&qqnt, &config.qqnt, &hub).await?;
         // 人重新登进来了：撤掉「刚退出登录」的标记，会话巡检恢复正常
         qqnt.driver.clear_logout();
-        // 退出登录时关掉的自动登录，到这里恢复回去
-        qqnt.driver.restore_auto_login().await;
         router.set_self_id(account.uin);
         qqnt.attach_messages().await?;
+        // 退出登录时关掉的自动登录，等会话真正就绪后再恢复：刚轮询到在线时会话还没初始化，
+        // 那会儿去改设置只会报「还没就绪」
+        qqnt.driver.restore_auto_login().await;
+        // 会话建好了、监听也挂上了：这时才把下游连接放进来
+        qqnt.set_ready(true);
 
         // 监听已经挂上了，回填期间来的消息一条都不会漏：回填出来的历史走
         // `Event::History`，不会被当成新消息报给下游，网页那边按 id 去重后
@@ -109,6 +114,7 @@ async fn run(config: Config) -> nekyra_core::Result<()> {
         let keeper = tokio::spawn(async move { watcher.keep_messages().await });
 
         login::watch_out(&qqnt, &hub).await?;
+        qqnt.set_ready(false);
         backfill.abort();
         keeper.abort();
         router.set_self_id(0);

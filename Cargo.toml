@@ -5,8 +5,9 @@ members = ["crates/*"]
 [package]
 name = "nekyra"
 # 版本由 .github/workflows/version.yml 按提交信息自动改写（feat 进 minor、fix 进 patch），
-# 这里保持字面量；各成员 crate 用下面的 workspace.package 继承，属于内部版本，不影响发行
-version = "1.4.0"
+# 字面量只保留在下面 [workspace.package] 一处，根包与各成员 crate 都继承它，
+# 这样任何 crate 里的 env!("CARGO_PKG_VERSION") 拿到的都是发行版本
+version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -29,7 +30,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [workspace.package]
-version = "1.0.0"
+version = "1.4.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 rust-version = "1.85"

@@ -18,6 +18,7 @@ use axum::http::HeaderMap;
 use nekyra_config::{HttpConfig, HttpPostConfig, OneBotConfig, ReverseWsConfig, WsConfig};
 use nekyra_core::{Bus, Error, Result};
 use nekyra_onebot::Router;
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 /// 运行时可改的那部分配置。
@@ -216,16 +217,29 @@ pub struct App {
     pub live: Live,
     /// 运行计数：控制台总览要显示「此刻有几个连接、发出去多少条」
     pub stats: Stats,
+    /// 客户端桥在线与否：桥一断，下游连接全跟着断，别留空壳
+    link: watch::Receiver<bool>,
 }
 
 impl App {
-    pub fn new(router: Arc<Router>, bus: Bus) -> Self {
+    pub fn new(router: Arc<Router>, bus: Bus, link: watch::Receiver<bool>) -> Self {
         Self {
             router,
             bus,
             live: Live::default(),
             stats: Stats::default(),
+            link,
         }
+    }
+
+    /// 客户端桥此刻在不在线。
+    pub fn online(&self) -> bool {
+        *self.link.borrow()
+    }
+
+    /// 订阅客户端桥的在线状态：掉线时在等的一方立刻就知道。
+    pub fn link(&self) -> watch::Receiver<bool> {
+        self.link.clone()
     }
 
     pub fn authorized(&self, headers: &HeaderMap, query: &HashMap<String, String>) -> bool {

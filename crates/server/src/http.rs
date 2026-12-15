@@ -56,5 +56,9 @@ async fn upgrade(
     if !app.authorized_ws(&headers, &query) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    // 客户端不在线就别让下游连上来：连上也只能推心跳，问不动客户端
+    if !app.online() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     upgrade.on_upgrade(move |socket| ws::serve(app, socket))
 }

@@ -12,9 +12,9 @@ use crate::convert::{self, Format, parse_forward, parse_message};
 
 /// 客户端还没就绪时最多等多久。
 ///
-/// 登录一般几秒就完，给足余量；又不能长到把调用方拖进超时（Yunzai 的请求超时是
-/// 60 秒）。
-const READY_WAIT: Duration = Duration::from_secs(15);
+/// 平时登录几秒就完，但客户端被重新拉起时要走完整启动流程，实测能到近 20 秒；
+/// 给足余量，又不能长到把调用方拖进超时（Yunzai 的请求超时是 60 秒）。
+const READY_WAIT: Duration = Duration::from_secs(30);
 
 /// 等就绪时多久重问一次。
 const READY_STEP: Duration = Duration::from_millis(300);

@@ -208,7 +208,8 @@ export default function LoginPage({ login, busy, error, onRefresh, onLock }: Pro
   const [accounts, setAccounts] = useState<LoginAccount[]>([])
   const [selected, setSelected] = useState<number | null>(null)
   const [image, setImage] = useState('')
-  const [left, setLeft] = useState(0)
+  // 当前秒级时刻：倒计时和「是否过期」都拿它现算
+  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000))
   const [localError, setLocalError] = useState('')
   const [autoBusy, setAutoBusy] = useState(false)
   const [quickUin, setQuickUin] = useState<number | null>(null)
@@ -217,22 +218,28 @@ export default function LoginPage({ login, busy, error, onRefresh, onLock }: Pro
   const [formPassword, setFormPassword] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
 
-  // ---- 账号列表：进页面拉一次，顺手把视图定下来 ----
+  // ---- 账号列表：进页面拉一次，之后每 5 秒重拉 ----
+  // 后端可能在启动后才扫到本地账号（QQ 客户端晚开、账号目录晚落盘），
+  // 列表不能只拉一次，不然人停在选号页，新账号永远刷不出来
   useEffect(() => {
     let alive = true
-    api
-      .loginAccounts()
-      .then((list) => {
+    const pull = async () => {
+      try {
+        const list = await api.loginAccounts()
         if (!alive) return
         setAccounts(list)
-        if (!touched.current) setView(list.length > 0 ? 'home' : 'panel')
-      })
-      .catch(() => {
-        // 账号列表拉不到不影响扫码登录：直接给扫码面板，别拿它打断主流程
-        if (alive && !touched.current) setView('panel')
-      })
+        // 只有视图还没定时才代选：用户点过「其他登录方式」就不抢
+        if (!touched.current) setView((current) => (current === null ? (list.length > 0 ? 'home' : 'panel') : current))
+      } catch {
+        // 拉不到不影响扫码登录：第一次没拉到就先给扫码面板，别拿它打断主流程
+        if (alive && !touched.current) setView((current) => current ?? 'panel')
+      }
+    }
+    void pull()
+    const timer = window.setInterval(pull, 5000)
     return () => {
       alive = false
+      window.clearInterval(timer)
     }
   }, [])
 
@@ -250,10 +257,9 @@ export default function LoginPage({ login, busy, error, onRefresh, onLock }: Pro
   // 内容变了才重新编码；深色下 QQ 的码是彩色点阵，浅色下用品牌蓝
   useEffect(() => {
     let alive = true
-    if (!login.qrcode) {
-      setImage('')
-      return
-    }
+    // 二维码被清空时先留着上一张图：刷新时后端会先清码再推新的，
+    // 空窗只有一两百毫秒，第一帧就抹掉会每换一张闪一下骨架屏
+    if (!login.qrcode) return
     const dark = window.matchMedia('(prefers-color-scheme: dark)').matches
     QRCode.toDataURL(login.qrcode, {
       margin: 1,
@@ -272,20 +278,19 @@ export default function LoginPage({ login, busy, error, onRefresh, onLock }: Pro
     }
   }, [login.qrcode])
 
-  // 每秒算一次剩余秒数
+  // 码一直没来（客户端没推、请求也失败）才退回占位：等一小会儿，
+  // 既不在换码的空窗里闪一下，也不会让过期的图一直挂着
   useEffect(() => {
-    if (!login.expire_at) {
-      setLeft(0)
-      return
-    }
-    const tick = () => {
-      const rest = login.expire_at - Math.floor(Date.now() / 1000)
-      setLeft(Math.max(0, rest))
-    }
-    tick()
-    const timer = window.setInterval(tick, 1000)
+    if (login.qrcode || !image) return
+    const timer = window.setTimeout(() => setImage(''), 1200)
+    return () => window.clearTimeout(timer)
+  }, [login.qrcode, image])
+
+  // 每秒走一格时钟
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000)
     return () => window.clearInterval(timer)
-  }, [login.expire_at])
+  }, [])
 
   const current = useMemo(
     () => accounts.find((item) => item.uin === selected) ?? null,
@@ -295,15 +300,36 @@ export default function LoginPage({ login, busy, error, onRefresh, onLock }: Pro
   // 输入框里那个小头像跟着手输的号码走，不要求号码在历史列表里
   const formAccount = accounts.find((item) => String(item.uin) === formUin) ?? null
 
-  const expired = login.phase === 'scan' && !!login.qrcode && left <= 0
+  // 剩余秒数现算，不存 state：存了的话新二维码到达的那一帧还是上一张留下的 0，
+  // 会被误判成「已过期」，立刻又去要新码，新码一到又「过期」——来回就是满屏闪
+  const left = login.expire_at > 0 ? Math.max(0, login.expire_at - nowSec) : 0
+  const expired = login.phase === 'scan' && !!login.qrcode && login.expire_at > 0 && left <= 0
   const masked = expired || !image
+
+  // 切到扫码面板就主动要一次码：不等事件流慢慢推，一进面板就能出码。
+  // 记住这次「没码」里请求过没有，避免接口慢的时候连点好几发
+  const qrRequested = useRef(false)
+  useEffect(() => {
+    if (view !== 'panel') {
+      qrRequested.current = false
+      return
+    }
+    if (login.qrcode || busy || qrRequested.current) return
+    qrRequested.current = true
+    onRefresh()
+  }, [view, login.qrcode, busy, onRefresh])
+
+  // 过期换码交给后端：它在到期那一刻会自己清码并重新要一张，
+  // 前端再补一发只会让两张码挤在一起、反而更闪
 
   // 扫码提示：QQ 的原文是两行引导语，倒计时挂在下面
   const qrTip = useMemo(() => {
     if (expired) return '二维码已失效'
     if (login.phase === 'scan' && login.qrcode) return '打开手机QQ，点击右上角「+」→「扫一扫」'
-    return login.phase === 'offline' ? '已掉线，请重新登录' : '正在连接客户端…'
-  }, [expired, login.phase, login.qrcode])
+    if (login.phase === 'offline') return '已掉线，请重新登录'
+    // 后端知道自己在干什么（连客户端、要新码、登录失败…），有话说就照着说
+    return login.message || '正在连接客户端…'
+  }, [expired, login.phase, login.qrcode, login.message])
 
   // 错误提示：接口报错或本地校验没过，显示在左栏
   const errorText = error || localError
@@ -605,8 +631,16 @@ export default function LoginPage({ login, busy, error, onRefresh, onLock }: Pro
                         </button>
                       </>
                     ) : (
-                      // 二维码还没生成：先占一块和二维码同样大的地方，面板不跳
-                      <div className="skel qr-skeleton" />
+                      // 二维码还没生成：先占一块和二维码同样大的地方，面板不跳；
+                      // 后端一直没推（或主动拉失败）时给个手动兜底
+                      <>
+                        <div className="skel qr-skeleton" />
+                        {!login.qrcode && !busy && (
+                          <button className="qr-refresh" onClick={refresh}>
+                            重新获取
+                          </button>
+                        )}
+                      </>
                     )}
                   </div>
                 )}

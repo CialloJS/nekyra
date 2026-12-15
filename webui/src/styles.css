@@ -1085,6 +1085,11 @@
   flex: 1;
 }
 
+/* 导航项的文字标签：桌面竖排导航只放图标，窄屏底部 tab 栏才显示文字 */
+.rail-label {
+  display: none;
+}
+
 .rail-icon {
   width: 22px;
   height: 22px;
@@ -1148,6 +1153,16 @@
 .icon-btn:hover {
   background: var(--overlay_hover);
   color: var(--icon_primary);
+}
+
+/* 窄屏抽屉入口：桌面竖排导航已经提供了同一批入口，这个按钮只在媒体查询里放出来 */
+.drawer-btn {
+  display: none;
+}
+
+/* 窄屏抽屉：宽屏不渲染（display:none），样式全在下面的媒体查询里 */
+.drawer-mask {
+  display: none;
 }
 
 .chat-list {
@@ -1436,6 +1451,28 @@
 
 .chat-head-spacer {
   flex: 1;
+}
+
+/* 窄屏单栏时的返回键：桌面三栏同屏用不上，只在媒体查询里放出来 */
+.chat-back {
+  display: none;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin-left: -4px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--border-radius-s);
+  color: var(--icon_primary);
+}
+
+.chat-back:active {
+  background: var(--overlay_hover);
+}
+
+/* 标题区要能缩：窄屏上标题太长会把返回键和头像挤走 */
+.chat-head-main {
+  min-width: 0;
 }
 
 .messages {
@@ -1752,8 +1789,10 @@
 
 /* 登录二维码还没拿到时，先占一块和二维码同样大的地方，面板不跳 */
 .qr-skeleton {
+  /* flex:1 而不是 height:100%：和「重新获取」按钮同屏时给按钮留出位置 */
+  flex: 1;
+  min-height: 0;
   width: 100%;
-  height: 100%;
   border-radius: var(--border-radius);
 }
 
@@ -1855,4 +1894,393 @@
   margin: 0;
   font-size: 12px;
   color: var(--text_tertiary);
+}
+
+/* ---------------- 手机 / 窄屏适配 ----------------
+
+ * 断点取 768px：手机竖屏、横屏小屏都落进单栏模式，平板和桌面维持 QQNT 三栏布局。
+ * 另外给「触屏 + 矮窗口」也走同一套（手机横屏 844×390 宽度超了 768，但三栏横排
+ * 只剩 390px 高，反而更挤）；桌面鼠标窗口不受影响。
+ * 窄屏下三栏变单栏，导航拆成两处：
+ *   - 左侧竖排导航（.rail）改到底部，变成底部 tab 栏（消息/好友/群聊/控制台，图标 + 文字）；
+ *   - 头像与「更多功能」（设置/账号/退出）收进左侧抽屉（.drawer），从会话列表头部左侧打开；
+ *   - 会话列表占满整屏，点开会话后由 .shell.mobile-chat 切到聊天栏，
+ *     顶栏左侧出现返回键；
+ *   - 输入区贴着底部安全区，输入框字号提到 16px（iOS 聚焦时不会自动放大页面）。
+ * 所有规则都在媒体查询里，宽屏布局一个像素都不动。
+ */
+
+@media (max-width: 768px), (max-height: 500px) and (pointer: coarse) {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  /* 用 dvh：手机浏览器地址栏收起/展开时高度跟着变，不然底部输入区会被挡掉 */
+  .shell {
+    flex-direction: column;
+    height: 100dvh;
+  }
+
+  /* 左侧竖排导航 → 底部 tab 栏：四个主入口（消息/好友/群聊/控制台）图标 + 文字，
+     头像和「更多功能」收进左侧抽屉（.drawer）。底部让出刘海屏的安全区 */
+  .rail {
+    order: 2;
+    width: 100%;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 0;
+    padding: 0 0 env(safe-area-inset-bottom);
+    border-top: 1px solid var(--divider_standard);
+  }
+
+  /* 底栏只放主入口：头像、占位、三条杠菜单都挪进抽屉 */
+  .rail-user,
+  .rail-spacer,
+  .rail-menu-wrap {
+    display: none;
+  }
+
+  .rail-btn {
+    flex: 1;
+    width: auto;
+    height: 54px;
+    border-radius: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+  }
+
+  /* 选中态只换图标和文字的颜色：底栏没有气泡底色可画 */
+  .rail-btn.active {
+    background: transparent;
+  }
+
+  .rail-label {
+    display: block;
+    font-size: 11px;
+    line-height: 14px;
+  }
+
+  /* 三条杠的菜单浮层在窄屏不用：同一份内容改由左侧抽屉承载 */
+  .rail-menu {
+    display: none;
+  }
+
+  /* 更多账号的子菜单：窄屏没有横向空间，直接铺在父项下面 */
+  .rail-submenu {
+    position: static;
+    width: auto;
+    padding: 0 0 4px 12px;
+    box-shadow: none;
+    background: transparent;
+  }
+
+  /* —— 左侧抽屉 —— */
+
+  .drawer-btn {
+    display: grid;
+    flex: none;
+  }
+
+  .drawer-mask {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    display: flex;
+    background: rgba(0, 0, 0, 0.32);
+  }
+
+  .drawer {
+    width: 264px;
+    max-width: 78vw;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg_white);
+    box-shadow: var(--shadow_flyout);
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+    animation: drawer-in 0.18s ease-out;
+  }
+
+  @keyframes drawer-in {
+    from {
+      transform: translateX(-16px);
+      opacity: 0.6;
+    }
+    to {
+      transform: none;
+      opacity: 1;
+    }
+  }
+
+  .drawer-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 16px 16px 12px;
+    border-bottom: 1px solid var(--divider_standard);
+  }
+
+  .drawer-avatar {
+    flex: none;
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--on_brand_primary);
+    background: var(--brand_standard);
+  }
+
+  .drawer-id {
+    min-width: 0;
+  }
+
+  .drawer-name {
+    font-size: var(--font_size_4);
+    line-height: var(--line_height_4);
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .drawer-uin {
+    font-size: var(--font_size_2);
+    line-height: var(--line_height_2);
+    color: var(--text_secondary);
+  }
+
+  .drawer-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px;
+  }
+
+  /* 抽屉里的菜单行：触摸目标放大一档 */
+  .drawer .rail-menu-item {
+    padding: 12px;
+    font-size: var(--font_size_4);
+  }
+
+  .sidebar {
+    order: 1;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .chat-pane {
+    order: 1;
+    flex: 1;
+    min-height: 0;
+  }
+
+  /* 单栏：会话列表和聊天同一时刻只显示一个 */
+  .shell:not(.mobile-chat) .chat-pane {
+    display: none;
+  }
+
+  .shell.mobile-chat .sidebar,
+  .shell.mobile-chat .rail {
+    display: none;
+  }
+
+  .chat-back {
+    display: flex;
+  }
+
+  .chat-head {
+    height: 52px;
+    padding: 0 8px;
+  }
+
+  .chat-head-main {
+    flex: 1;
+  }
+
+  /* 窄屏顶栏就返回键 + 标题两样：标题区直接吃掉剩余宽度，不再留占位 */
+  .chat-head-spacer {
+    display: none;
+  }
+
+  .chat-head-title,
+  .chat-head-sub {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .messages {
+    padding: 8px 10px 6px;
+  }
+
+  /* 气泡放宽：手机屏幕本来就窄，62% 会让一句话折成七八行 */
+  .msg-body {
+    max-width: min(80%, 560px);
+  }
+
+  .bubble img {
+    max-width: min(220px, 62vw);
+  }
+
+  .composer {
+    padding: 6px 10px calc(8px + env(safe-area-inset-bottom));
+  }
+
+  /* 字号必须 ≥16px，不然 iOS Safari 聚焦输入框会自动放大整页 */
+  .composer-input {
+    min-height: 44px;
+    max-height: 140px;
+    font-size: 16px;
+    line-height: 22px;
+  }
+
+  /* 手机上没有 Shift+Enter，这句提示只占地方 */
+  .composer-foot .hint {
+    display: none;
+  }
+
+  .tool-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .send-btn {
+    height: 36px;
+    padding: 0 18px;
+  }
+
+  /* 表情面板横向铺满输入区，不再固定 288px */
+  .emoji-panel {
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-height: 200px;
+  }
+
+  .emoji-cell {
+    width: auto;
+    height: 38px;
+    font-size: 20px;
+  }
+
+  .sidebar-head {
+    padding: 10px 10px 6px;
+  }
+
+  .search {
+    height: 36px;
+    font-size: 16px;
+  }
+
+  .icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .chat-row {
+    padding: 12px 14px;
+  }
+
+  .assistant-back {
+    padding: 8px 6px;
+  }
+
+  /* —— 登录页 —— */
+
+  .login {
+    padding: 0;
+  }
+
+  /* 窄屏上登录窗铺满整屏，不再套一层桌面窗口 */
+  .login-window {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .login-home {
+    padding: 4px 20px calc(20px + env(safe-area-inset-bottom));
+  }
+
+  /* 左账密 + 右扫码的双栏叠成一列，整块可滚 */
+  .login-panel {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .login-pane {
+    flex: none;
+    width: 100%;
+    padding: 0 20px 12px;
+    overflow: visible;
+  }
+
+  /* 手机上省一截高度：logo 和间距都收紧，账密 + 扫码尽量一屏放下 */
+  .login-logo {
+    margin: 0 0 12px;
+    font-size: 28px;
+    line-height: 34px;
+  }
+
+  .login-pane-qr {
+    width: 100%;
+    padding: 10px 20px calc(16px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--divider_standard);
+  }
+
+  .login-form,
+  .login-submit {
+    width: 100%;
+  }
+
+  .login-field {
+    height: 44px;
+  }
+
+  /* 同上：避免 iOS 聚焦时放大页面 */
+  .login-field-input {
+    font-size: 16px;
+  }
+
+  /* 企鹅是桌面右栏的装饰，手机上没有位置给它 */
+  .login-penguin {
+    display: none;
+  }
+
+  .login-qr-tip {
+    margin-top: 8px;
+  }
+
+  .login-roster-item {
+    width: 68px;
+  }
+
+  /* —— 口令门禁 —— */
+
+  .gate {
+    height: 100dvh;
+    padding: 16px;
+  }
+
+  .gate-card {
+    width: 100%;
+    max-width: 320px;
+  }
+
+  .gate-input {
+    font-size: 16px;
+  }
 }

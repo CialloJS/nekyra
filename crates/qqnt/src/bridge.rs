@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Mutex, broadcast, oneshot};
+use tokio::sync::{Mutex, broadcast, oneshot, watch};
 
 type Reply = std::result::Result<Value, String>;
 
@@ -29,6 +29,11 @@ const OFFLINE: Duration = Duration::from_secs(30);
 /// 这是跟 `crates/proton/src/bridge.rs` 的 `NOT_READY` 对好的同一句约定：
 /// proton 是注入客户端的独立模块，两个 crate 不共享常量，改一边要同步改另一边。
 const NOT_READY: &str = "客户端还没就绪";
+
+/// 桥断开时回给还在等的请求那句话：它们不会再有回音了。
+///
+/// 跟 `NOT_READY` 一样是句约定：认得出来就归成「接管失败」而不是「协议错误」。
+const LINK_GONE: &str = "客户端桥已断开";
 
 /// 心跳多久看一次。
 const BEAT: Duration = Duration::from_secs(15);
@@ -50,6 +55,11 @@ pub struct Channel {
     alive: AtomicI64,
     /// 掉线告警已经喊过，重连成功前不再重复
     offline: AtomicBool,
+    /// 桥在线与否：连上就是 true，断开就是 false。
+    ///
+    /// OneBot 那边订阅它：桥没了，下游连接就该跟着断，不能留一个只会推心跳、
+    /// 问不动客户端的空壳。
+    link: watch::Sender<bool>,
 }
 
 impl Channel {
@@ -61,6 +71,7 @@ impl Channel {
 
         let (events, _) = broadcast::channel(256);
         let (hello, _) = broadcast::channel(8);
+        let (link, _) = watch::channel(false);
         let channel = Arc::new(Self {
             writer: Mutex::new(None),
             next_conn: AtomicU64::new(1),
@@ -71,6 +82,7 @@ impl Channel {
             next_id: AtomicU64::new(1),
             alive: AtomicI64::new(0),
             offline: AtomicBool::new(false),
+            link,
         });
 
         let weak = Arc::downgrade(&channel);
@@ -95,6 +107,7 @@ impl Channel {
         let since = tokio::time::Instant::now();
         let (read, write) = stream.into_split();
         *self.writer.lock().await = Some((conn, write));
+        self.link.send_replace(true);
 
         let mut lines = BufReader::new(read).lines();
         while let Ok(Some(line)) = lines.next_line().await {
@@ -107,6 +120,13 @@ impl Channel {
             let mut guard = self.writer.lock().await;
             if matches!(guard.as_ref(), Some((id, _)) if *id == conn) {
                 *guard = None;
+                // 桥走了：还在等的请求不会再有回音，立刻回一句失败，
+                // 别让调用方干等满 30 秒超时
+                for (_, sender) in self.pending.lock().unwrap().drain() {
+                    let _ = sender.send(Err(LINK_GONE.to_string()));
+                }
+                // 通知 OneBot 那边：客户端不在了，下游连接该跟着断
+                self.link.send_replace(false);
             }
         }
         tracing::trace!(
@@ -122,6 +142,14 @@ impl Channel {
     /// 按命令行认人的扫描会漏掉它。桥连得上才是硬证据 —— 它断了会自己重连。
     pub async fn connected(&self) -> bool {
         self.writer.lock().await.is_some()
+    }
+
+    /// 订阅桥的在线状态：连上为 true，断开为 false。
+    ///
+    /// 给 OneBot 端点用：客户端退出后桥就断了，下游连接得跟着断，
+    /// 不能让它们挂在一个问不动客户端的空壳上。
+    pub fn link(&self) -> watch::Receiver<bool> {
+        self.link.subscribe()
     }
 
     /// 桥连上来时报的那份身份（pid 等）；还没连过就是 `None`。
@@ -331,6 +359,7 @@ impl Channel {
         match tokio::time::timeout(Duration::from_secs(30), receiver).await {
             Ok(Ok(Ok(data))) => Ok(data),
             Ok(Ok(Err(error))) if error.contains(NOT_READY) => Err(Error::NotReady(error)),
+            Ok(Ok(Err(error))) if error.contains(LINK_GONE) => Err(Error::Qqnt(error)),
             Ok(Ok(Err(error))) => Err(Error::Protocol(error)),
             Ok(Err(_)) => Err(Error::Qqnt("通道已关闭".into())),
             Err(_) => {

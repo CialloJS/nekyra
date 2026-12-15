@@ -49,7 +49,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          # 一、当前版本以根 Cargo.toml 的 [package].version 为准，它总等于最近一次发布的版本
+          # 一、当前版本以 Cargo.toml 的 [workspace.package].version 为准（唯一的字面量版本，
+          # 根包与各成员 crate 都继承它），它总等于最近一次发布的版本
           cur=$(sed -nE 's/^version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' Cargo.toml | head -n1)
           IFS=. read -r major minor patch <<<"$cur"
           echo "当前版本：$cur"
@@ -100,10 +101,13 @@ jobs:
           next="$major.$minor.$patch"
           echo "版本：$cur → $next（$bump）"
 
-          # 五、写回版本号。Cargo.lock 里的自身版本也得改，否则 --locked 构建会失败
+          # 五、写回版本号。Cargo.toml 里只有 [workspace.package].version 一处字面量，改它即可；
+          # Cargo.lock 里所有 nekyra* 包（根包 + 成员 crate）的版本也得同步，否则 --locked 构建会失败
           sed -i -E "0,/^version = \"[0-9]+\.[0-9]+\.[0-9]+\"$/s//version = \"$next\"/" Cargo.toml
-          sed -i -E "/^name = \"nekyra\"$/{n;s/^version = \"[^\"]*\"$/version = \"$next\"/}" Cargo.lock
+          sed -i -E "/^name = \"nekyra(-[a-z0-9]+)?\"$/{n;s/^version = \"[^\"]*\"$/version = \"$next\"/}" Cargo.lock
           sed -i -E "0,/\"version\": \"[^\"]*\"/s//\"version\": \"$next\"/" webui/package.json
+          # package-lock 里两处自身版本（顶层与 packages[""]）同步，依赖自己的版本不动
+          sed -i -E "/\"name\": \"nekyra-webui\",$/{n;s/^(\s*)\"version\": \"[^\"]*\",$/\1\"version\": \"$next\",/}" webui/package-lock.json
 
           # 六、CHANGELOG：按类型分组列提交，旧的条目原样留在后面
           feats=$(git log --format='%s' "$range" | grep -E '^feat' || true)
@@ -132,7 +136,7 @@ jobs:
           # 七、提交并打 tag
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add Cargo.toml Cargo.lock webui/package.json CHANGELOG.md
+          git add Cargo.toml Cargo.lock webui/package.json webui/package-lock.json CHANGELOG.md
           git commit -m "chore(release): $next"
           git tag "v$next"
           git push origin HEAD:main

@@ -7,6 +7,7 @@ use nekyra_config::ReverseWsConfig;
 use nekyra_core::{Error, Result};
 use nekyra_onebot::convert;
 use serde_json::Value;
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
@@ -34,6 +35,27 @@ impl Drop for ReverseGuard<'_> {
     }
 }
 
+/// 等客户端桥掉线：桥一断，这个 future 就结束，下游连接该跟着断。
+///
+/// 取消安全：`changed()` 本身可取消，放进 `select!` 里没问题。
+async fn link_gone(link: &mut watch::Receiver<bool>) {
+    while *link.borrow_and_update() {
+        // 桥那一头没了（通道被丢）：一样算断开
+        if link.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+/// 等客户端桥上线：桥不在线时反向连接不该连，连上也只能推心跳。
+async fn link_ready(link: &mut watch::Receiver<bool>) {
+    while !*link.borrow_and_update() {
+        if link.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
 /// 正向 WebSocket：接收动作，推送事件。
 pub async fn serve(app: Arc<App>, socket: WebSocket) {
     app.stats.ws_enter();
@@ -54,6 +76,11 @@ pub async fn serve(app: Arc<App>, socket: WebSocket) {
     let interval = app.live.heartbeat_ms().max(1);
     let beat = tokio::time::sleep(Duration::from_millis(interval));
     tokio::pin!(beat);
+
+    // 客户端桥一断，这个连接就没用了：跟下游说清楚，别让它以为还连着
+    let mut link = app.link();
+    let gone = link_gone(&mut link);
+    tokio::pin!(gone);
 
     loop {
         tokio::select! {
@@ -89,6 +116,12 @@ pub async fn serve(app: Arc<App>, socket: WebSocket) {
                 }
                 beat.as_mut().reset(tokio::time::Instant::now() + Duration::from_millis(interval));
             }
+            // 客户端退出了：给下游发个关闭帧，让它明确看到连接没了
+            _ = &mut gone => {
+                tracing::debug!("客户端桥已断开，正向 WebSocket 随之关闭");
+                let _ = sink.send(Message::Close(None)).await;
+                break;
+            }
         }
     }
 }
@@ -101,6 +134,9 @@ pub fn spawn_reverse(app: Arc<App>, cfg: ReverseWsConfig) -> JoinHandle<()> {
         loop {
             // 每轮重连前先记成离线：连上之后再翻回在线
             app.stats.set_reverse(&cfg.url, false);
+            // 客户端不在线就先等着：连上去也只能推心跳，问不动客户端
+            let mut link = app.link();
+            link_ready(&mut link).await;
             match connect(&app, &cfg).await {
                 Ok(()) => tracing::debug!(url = %cfg.url, "反向连接已结束"),
                 Err(err) => tracing::warn!(url = %cfg.url, error = %err, "反向连接失败"),
@@ -151,6 +187,11 @@ async fn connect(app: &Arc<App>, cfg: &ReverseWsConfig) -> Result<()> {
     let beat = tokio::time::sleep(Duration::from_millis(app.live.heartbeat_ms().max(1)));
     tokio::pin!(beat);
 
+    // 客户端桥断了：反向连接也没了意义，主动断开，等桥回来再连
+    let mut link = app.link();
+    let gone = link_gone(&mut link);
+    tokio::pin!(gone);
+
     loop {
         tokio::select! {
             incoming = source.next() => {
@@ -184,6 +225,14 @@ async fn connect(app: &Arc<App>, cfg: &ReverseWsConfig) -> Result<()> {
                     break;
                 }
                 beat.as_mut().reset(tokio::time::Instant::now() + Duration::from_millis(interval));
+            }
+            // 客户端桥断了：主动断掉这条反向连接，等桥回来再重连
+            _ = &mut gone => {
+                tracing::debug!(url = %cfg.url, "客户端桥已断开，反向连接随之断开");
+                let _ = sink
+                    .send(tokio_tungstenite::tungstenite::Message::Close(None))
+                    .await;
+                break;
             }
         }
     }

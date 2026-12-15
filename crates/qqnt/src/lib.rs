@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use nekyra_config::QqntConfig;
 use nekyra_core::{Bus, Error, Event, Result};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 pub use bridge::Channel;
 pub use driver::{AccountEntry, Driver};
@@ -33,6 +33,8 @@ pub struct Qqnt {
     pub driver: Arc<Driver>,
     /// 重新拉起客户端要用的东西：退出登录会把进程请退，回登录页前得再拉一个。
     boot: Arc<Boot>,
+    /// 客户端是否已经可用：登录完成且消息监听挂上了。
+    ready: watch::Sender<bool>,
 }
 
 /// 拉起客户端所需的全部信息。
@@ -259,10 +261,12 @@ impl Qqnt {
             args: cfg.args.clone(),
             silent: cfg.silent,
         });
+        let (ready, _) = watch::channel(false);
         Ok(Self {
             channel,
             driver,
             boot,
+            ready,
         })
     }
 
@@ -279,7 +283,24 @@ impl Qqnt {
             tracing::debug!("桥还连着，客户端不用重新拉起");
             return Ok(());
         }
-        if !deploy::instances(&self.boot.exe, &self.boot.instance).is_empty() {
+        // 进程扫到不等于桥能用：客户端可能正在退出，或者上次的桥没连回来。
+        // 先给桥一个重连窗口，等不到就把残留实例清掉重新拉起——直接返回 Ok 的话，
+        // 后面的登录监听只会立刻报「客户端桥未连接」。
+        let live = deploy::instances(&self.boot.exe, &self.boot.instance);
+        if !live.is_empty() && self.channel.wait_ready(REUSE_WAIT_MS, None).await.is_ok() {
+            tracing::debug!("客户端还活着，桥已经连回来");
+            return Ok(());
+        }
+        for old in &live {
+            if deploy::stop(*old) {
+                tracing::info!(pid = old, "旧实例已关闭");
+            } else {
+                tracing::warn!(pid = old, "关不掉这个实例，稍后可能抢桥");
+            }
+        }
+        // 兜底：清残留的这几秒里桥可能刚好连回来，连着就复用，别再拉一个抢 profile
+        if self.channel.connected().await {
+            tracing::debug!("客户端刚连上桥，直接复用");
             return Ok(());
         }
         let mut args = self.boot.args.clone();
@@ -291,6 +312,40 @@ impl Qqnt {
             .await
             .map_err(|err| Error::Qqnt(format!("{err}（重新拉起客户端后没等到桥）")))?;
         Ok(())
+    }
+
+    /// 标记客户端是否已经就绪：登录完成且消息监听挂上。
+    pub fn set_ready(&self, ready: bool) {
+        self.ready.send_replace(ready);
+    }
+
+    /// 下游（OneBot 正反向连接）跟着这个信号开合：桥连着且客户端已经就绪才算在线。
+    ///
+    /// 只看桥通没通不够：客户端刚拉起时桥一两秒就回来了，可会话要等登录完成才建好，
+    /// 这期间放下游连进来，请求只能卡在「还没就绪」上直到超时。等真挂上监听再放行。
+    pub fn online(&self) -> watch::Receiver<bool> {
+        let mut link = self.channel.link();
+        let mut ready = self.ready.subscribe();
+        let initial = *link.borrow_and_update() && *ready.borrow_and_update();
+        let (tx, rx) = watch::channel(initial);
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    changed = link.changed() => {
+                        if changed.is_err() {
+                            break;
+                        }
+                    }
+                    changed = ready.changed() => {
+                        if changed.is_err() {
+                            break;
+                        }
+                    }
+                }
+                tx.send_replace(*link.borrow() && *ready.borrow());
+            }
+        });
+        rx
     }
 
     /// 挂登录监听：扫码图片、登录成败这类状态变化都会推回事件流。

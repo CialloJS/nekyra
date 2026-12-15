@@ -72,6 +72,8 @@ export default function MainPage({ selfId, account }: Props) {
   const [chats, setChats] = useState<ChatSummary[]>([])
   const [contacts, setContacts] = useState<ContactsSnapshot>(EMPTY_CONTACTS)
   const [active, setActive] = useState<ContactId | null>(null)
+  // 窄屏（手机）下只显示一栏：会话列表 / 聊天。宽屏三栏同屏，这个状态被 CSS 忽略
+  const [pane, setPane] = useState<'list' | 'chat'>('list')
   const [timeline, setTimeline] = useState<Entry[]>([])
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
@@ -111,6 +113,8 @@ export default function MainPage({ selfId, account }: Props) {
   chatsDataRef.current = chats
   const bottomRef = useRef<HTMLDivElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
+  // 窄屏抽屉：和桌面浮层共用 userMenu 这一个开关，点外面照样能收
+  const drawerRef = useRef<HTMLDivElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
   // 已经拿哪些消息 id 当过游标：同一游标只请求一次，防止接口回同一批时死循环
   const pulledRef = useRef(new Set<string>())
@@ -139,6 +143,12 @@ export default function MainPage({ selfId, account }: Props) {
 
   const same = (left: ContactId | null, right: { scene: Scene; peer: number }) =>
     !!left && left.scene === right.scene && left.peer === right.peer
+
+  /** 点开一个会话：宽屏只是选中，窄屏还要把单栏从列表切到聊天。 */
+  const openChat = (id: ContactId) => {
+    setActive(id)
+    setPane('chat')
+  }
 
   /** 会话显示名：联系人表里优先备注，没有就退到号码。 */
   const nameOf = useCallback(
@@ -490,7 +500,12 @@ export default function MainPage({ selfId, account }: Props) {
       })
     const close = (event: MouseEvent) => {
       if (!(event.target instanceof Node)) return
-      if (!menuRef.current?.contains(event.target)) setUserMenu(false)
+      if (
+        !menuRef.current?.contains(event.target) &&
+        !drawerRef.current?.contains(event.target)
+      ) {
+        setUserMenu(false)
+      }
     }
     document.addEventListener('mousedown', close)
     return () => {
@@ -578,7 +593,7 @@ export default function MainPage({ selfId, account }: Props) {
       className={`chat-row${same(active, item) ? ' active' : ''}${item.is_top ? ' pinned' : ''}`}
       // 给「从好友/群列表点进来」的定位用：按场景+号码能找到这一行
       data-chat={`${item.scene}-${item.peer}`}
-      onClick={() => setActive({ scene: item.scene, peer: item.peer })}
+      onClick={() => openChat({ scene: item.scene, peer: item.peer })}
       onContextMenu={(event) => {
         event.preventDefault()
         setCtxMenu({
@@ -670,7 +685,7 @@ export default function MainPage({ selfId, account }: Props) {
   const openContact = (contact: Contact) => {
     // 从好友/群列表点进来的：等会话列表渲染好，把它滚到视野里
     focusRef.current = true
-    setActive(contact.id)
+    openChat(contact.id)
     setTab('chats')
     setQuery('')
     // 群助手二级页得收起来，不然列表里根本没有这一行，也就无从定位
@@ -722,11 +737,96 @@ export default function MainPage({ selfId, account }: Props) {
     : ''
   const selfUin = account?.uin || selfId
 
+  // 菜单内容：桌面是三条杠上方弹出的浮层，窄屏是左侧抽屉，两处共用同一份 JSX
+  const menuBody = (
+    <>
+      {/* 顶上一排小应用：QQNT 菜单的开头就是它们，先占位不接功能 */}
+      <div className="rail-menu-apps">
+        <button className="rail-menu-app" onClick={() => setUserMenu(false)}>
+          <Icon name="star" />
+          <span>收藏</span>
+        </button>
+        <button className="rail-menu-app" onClick={() => setUserMenu(false)}>
+          <Icon name="folder" />
+          <span>文件</span>
+        </button>
+      </div>
+      <div className="rail-menu-sep" />
+      <button className="rail-menu-item" onClick={() => setUserMenu(false)}>
+        <Icon name="history" />
+        <span>聊天记录管理</span>
+      </button>
+      <button className="rail-menu-item" onClick={() => setUserMenu(false)}>
+        <Icon name="gear" />
+        <span>设置</span>
+      </button>
+      <div className="rail-menu-sep" />
+      <div
+        className="rail-menu-more"
+        // 悬停只认鼠标：触屏上 tap 也会合成 mouseenter，紧接着的 click 会把它抵消，
+        // 结果「更多账号」点不开。触屏只走 click 的开关
+        onPointerEnter={(event) => {
+          if (event.pointerType === 'mouse') setMoreOpen(true)
+        }}
+        onPointerLeave={(event) => {
+          if (event.pointerType === 'mouse') setMoreOpen(false)
+        }}
+      >
+        <button className="rail-menu-item" onClick={() => setMoreOpen((open) => !open)}>
+          <Icon name="user" />
+          <span>更多账号</span>
+          <Icon name="arrow" className="rail-menu-arrow" />
+        </button>
+        {moreOpen && (
+          <div className="rail-submenu">
+            {/* 只列不是当前这个号的账号，点谁换谁 */}
+            {others
+              .filter((item) => item.uin !== selfUin)
+              .map((item) => (
+                <button
+                  key={item.uin}
+                  className="rail-menu-item"
+                  disabled={loggingOut}
+                  onClick={() => void switchAccount(item.uin)}
+                >
+                  <img
+                    className="avatar-img rail-sub-avatar"
+                    src={userAvatar(item.uin, 40)}
+                    alt=""
+                    loading="lazy"
+                  />
+                  {/* QQ 这里显示的是号码，不是昵称 */}
+                  <span>{item.uin}</span>
+                </button>
+              ))}
+            {/* 添加账号就是回到登录页：那里有账号列表和扫码 */}
+            <button
+              className="rail-menu-item"
+              disabled={loggingOut}
+              onClick={() => void logout()}
+            >
+              <Icon name="plus" />
+              <span>添加账号</span>
+            </button>
+          </div>
+        )}
+      </div>
+      <button
+        className="rail-menu-item"
+        disabled={loggingOut}
+        onClick={() => void logout()}
+      >
+        <Icon name="power" />
+        <span>{loggingOut ? '正在退出…' : '退出账号'}</span>
+      </button>
+    </>
+  )
+
   // 控制台整页替换：它不是弹窗，切过去就不该还留着聊天那一套 DOM
   if (view === 'console') return <ConsolePage onBack={() => setView('chat')} />
 
   return (
-    <div className="shell">
+    <div className={`shell${pane === 'chat' ? ' mobile-chat' : ''}`}>
       <nav className="rail">
         <div className="rail-user">
           {/* 头像只做展示：菜单挂在左下角那三条杠上，和 QQNT 一致 */}
@@ -768,88 +868,50 @@ export default function MainPage({ selfId, account }: Props) {
             onClick={() => setUserMenu((open) => !open)}
             icon="menu"
           />
-          {userMenu && (
-            <div className="rail-menu">
-              {/* 顶上一排小应用：QQNT 菜单的开头就是它们，先占位不接功能 */}
-              <div className="rail-menu-apps">
-                <button className="rail-menu-app" onClick={() => setUserMenu(false)}>
-                  <Icon name="star" />
-                  <span>收藏</span>
-                </button>
-                <button className="rail-menu-app" onClick={() => setUserMenu(false)}>
-                  <Icon name="folder" />
-                  <span>文件</span>
-                </button>
-              </div>
-              <div className="rail-menu-sep" />
-              <button className="rail-menu-item" onClick={() => setUserMenu(false)}>
-                <Icon name="history" />
-                <span>聊天记录管理</span>
-              </button>
-              <button className="rail-menu-item" onClick={() => setUserMenu(false)}>
-                <Icon name="gear" />
-                <span>设置</span>
-              </button>
-              <div className="rail-menu-sep" />
-              <div
-                className="rail-menu-more"
-                onMouseEnter={() => setMoreOpen(true)}
-                onMouseLeave={() => setMoreOpen(false)}
-              >
-                <button className="rail-menu-item" onClick={() => setMoreOpen((open) => !open)}>
-                  <Icon name="user" />
-                  <span>更多账号</span>
-                  <Icon name="arrow" className="rail-menu-arrow" />
-                </button>
-                {moreOpen && (
-                  <div className="rail-submenu">
-                    {/* 只列不是当前这个号的账号，点谁换谁 */}
-                    {others
-                      .filter((item) => item.uin !== selfUin)
-                      .map((item) => (
-                        <button
-                          key={item.uin}
-                          className="rail-menu-item"
-                          disabled={loggingOut}
-                          onClick={() => void switchAccount(item.uin)}
-                        >
-                          <img
-                            className="avatar-img rail-sub-avatar"
-                            src={userAvatar(item.uin, 40)}
-                            alt=""
-                            loading="lazy"
-                          />
-                          {/* QQ 这里显示的是号码，不是昵称 */}
-                          <span>{item.uin}</span>
-                        </button>
-                      ))}
-                    {/* 添加账号就是回到登录页：那里有账号列表和扫码 */}
-                    <button
-                      className="rail-menu-item"
-                      disabled={loggingOut}
-                      onClick={() => void logout()}
-                    >
-                      <Icon name="plus" />
-                      <span>添加账号</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-              <button
-                className="rail-menu-item"
-                disabled={loggingOut}
-                onClick={() => void logout()}
-              >
-                <Icon name="power" />
-                <span>{loggingOut ? '正在退出…' : '退出账号'}</span>
-              </button>
-            </div>
-          )}
+          {userMenu && <div className="rail-menu">{menuBody}</div>}
         </div>
       </nav>
 
+      {/* 窄屏左侧抽屉：桌面竖排导航里的头像与「更多功能」（设置/账号/退出）收进这里，
+          底栏只留 消息/好友/群聊/控制台 四个主入口。宽屏下整块被 CSS 藏掉 */}
+      {userMenu && (
+        <div className="drawer-mask" onClick={() => setUserMenu(false)}>
+          <aside className="drawer" ref={drawerRef} onClick={(event) => event.stopPropagation()}>
+            <div className="drawer-head">
+              <div className="drawer-avatar">
+                {selfUin > 0 && !selfBroken ? (
+                  <img
+                    className="avatar-img"
+                    src={userAvatar(selfUin, 140)}
+                    alt=""
+                    onError={() => setSelfBroken(true)}
+                  />
+                ) : (
+                  (account?.nickname || String(selfUin || '?')).slice(0, 1)
+                )}
+              </div>
+              <div className="drawer-id">
+                <div className="drawer-name">{account?.nickname || '未登录'}</div>
+                <div className="drawer-uin">{selfUin > 0 ? `QQ ${selfUin}` : ''}</div>
+              </div>
+            </div>
+            <div className="drawer-body">{menuBody}</div>
+          </aside>
+        </div>
+      )}
+
       <section className="sidebar">
         <div className="sidebar-head">
+          {/* 窄屏才有的抽屉入口：桌面竖排导航已经把入口摆在左边了 */}
+          <button
+            type="button"
+            className="icon-btn drawer-btn"
+            title="打开菜单"
+            aria-label="打开菜单"
+            onClick={() => setUserMenu(true)}
+          >
+            <Icon name="menu" />
+          </button>
           <input
             className="search"
             placeholder={tab === 'chats' ? '搜索会话' : '搜索联系人'}
@@ -1006,7 +1068,29 @@ export default function MainPage({ selfId, account }: Props) {
         {active ? (
           <>
             <header className="chat-head">
-              <div>
+              {/* 窄屏单栏时的返回键：回到会话列表。宽屏三栏同屏，这个按钮被 CSS 藏起来 */}
+              <button
+                type="button"
+                className="chat-back"
+                title="返回会话列表"
+                aria-label="返回会话列表"
+                onClick={() => setPane('list')}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  width="20"
+                  height="20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M15 5 8 12l7 7" />
+                </svg>
+              </button>
+              <div className="chat-head-main">
                 <div className="chat-head-title">{title}</div>
                 <div className="chat-head-sub">{subtitle}</div>
               </div>
@@ -1233,6 +1317,8 @@ function RailButton(props: {
       onClick={props.onClick}
     >
       <Icon name={props.icon} />
+      {/* 文字标签只在窄屏的底部 tab 栏显示：桌面竖排导航是 72px 宽的图标栏 */}
+      <span className="rail-label">{props.label}</span>
     </button>
   )
 }

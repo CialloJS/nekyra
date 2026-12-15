@@ -88,14 +88,15 @@ export default function ConsolePage({ onBack }: { onBack: () => void }) {
     <ToastProvider>
       <TooltipProvider delayDuration={400}>
         {/* 根容器的底色/文字/字体全部用工具类表达，不再有手写 CSS 层 */}
-        <div className="flex h-screen overflow-hidden bg-surface-0 font-sans text-body text-ink-1 antialiased">
+        <div className="flex h-dvh overflow-hidden bg-surface-0 font-sans text-body text-ink-1 antialiased">
           {/* ---------------- 左侧导航（可折叠） ---------------- */}
           <aside
             className={cn(
               'flex shrink-0 flex-col border-r border-line bg-rail',
               // 折叠只动宽度，图标位置跟着居中，不做位移动画
               'transition-[width] duration-150 ease-out',
-              collapsed ? 'w-14' : 'w-rail',
+              // 窄屏（<640px）固定成纯图标栏：手机屏幕放不下 264px 的侧栏
+              collapsed ? 'w-14' : 'w-14 sm:w-rail',
             )}
           >
             {/* 左上角是品牌位，不是身份位：账号只在总览的主视觉区出现一次。
@@ -113,7 +114,7 @@ export default function ConsolePage({ onBack }: { onBack: () => void }) {
                 N
               </span>
               {collapsed ? null : (
-                <span className="truncate text-body font-semibold tracking-[0.18em] text-ink-1">
+                <span className="hidden truncate text-body font-semibold tracking-[0.18em] text-ink-1 sm:inline">
                   NEKYRA
                 </span>
               )}
@@ -136,14 +137,19 @@ export default function ConsolePage({ onBack }: { onBack: () => void }) {
                       'flex h-11 w-full items-center gap-3 rounded-box text-left',
                       'transition-colors duration-100 outline-none',
                       'focus-visible:ring-2 focus-visible:ring-brand/30',
-                      collapsed ? 'justify-center px-0' : 'px-2.5',
+                      // 窄屏也是纯图标：文字不显示，图标居中
+                      collapsed
+                        ? 'justify-center px-0'
+                        : 'justify-center px-0 sm:justify-start sm:px-2.5',
                       selected
                         ? 'bg-brand-soft font-medium text-brand'
                         : 'text-ink-2 hover:bg-surface-2 hover:text-ink-1',
                     )}
                   >
                     <Glyph size={18} strokeWidth={1.7} className="shrink-0" />
-                    {collapsed ? null : <span className="truncate text-title">{item.label}</span>}
+                    {collapsed ? null : (
+                      <span className="hidden truncate text-title sm:inline">{item.label}</span>
+                    )}
                   </button>
                 )
               })}
@@ -156,10 +162,13 @@ export default function ConsolePage({ onBack }: { onBack: () => void }) {
                 title={collapsed ? '展开侧栏' : '折叠侧栏'}
                 aria-label={collapsed ? '展开侧栏' : '折叠侧栏'}
                 className={cn(
-                  'flex w-full items-center gap-2 rounded-box py-2 text-meta text-ink-2',
+                  // 窄屏固定成图标栏，折叠/展开没有意义，按钮藏起来
+                  'hidden w-full items-center gap-2 rounded-box py-2 text-meta text-ink-2 sm:flex',
                   'transition-colors duration-100 outline-none hover:bg-surface-2 hover:text-ink-1',
                   'focus-visible:ring-2 focus-visible:ring-brand/30',
-                  collapsed ? 'justify-center px-0' : 'px-2.5',
+                  collapsed
+                    ? 'justify-center px-0'
+                    : 'justify-center px-0 sm:justify-start sm:px-2.5',
                 )}
               >
                 {collapsed ? (
@@ -167,7 +176,7 @@ export default function ConsolePage({ onBack }: { onBack: () => void }) {
                 ) : (
                   <PanelLeftClose size={14} strokeWidth={1.7} className="shrink-0" />
                 )}
-                {collapsed ? null : <span>折叠侧栏</span>}
+                {collapsed ? null : <span className="hidden sm:inline">折叠侧栏</span>}
               </button>
 
               <button
@@ -179,11 +188,13 @@ export default function ConsolePage({ onBack }: { onBack: () => void }) {
                   'flex w-full items-center gap-2 rounded-box py-2 text-meta text-ink-2',
                   'transition-colors duration-100 outline-none hover:bg-surface-2 hover:text-ink-1',
                   'focus-visible:ring-2 focus-visible:ring-brand/30',
-                  collapsed ? 'justify-center px-0' : 'px-2.5',
+                  collapsed
+                    ? 'justify-center px-0'
+                    : 'justify-center px-0 sm:justify-start sm:px-2.5',
                 )}
               >
                 <ArrowLeft size={14} strokeWidth={1.7} className="shrink-0" />
-                {collapsed ? null : <span>返回聊天</span>}
+                {collapsed ? null : <span className="hidden sm:inline">返回聊天</span>}
               </button>
             </div>
           </aside>
@@ -192,14 +203,14 @@ export default function ConsolePage({ onBack }: { onBack: () => void }) {
           <div className="flex min-w-0 flex-1 flex-col">
             {/* 顶栏只回答「我在哪一页」：账号、登录阶段、刷新都在页面里，
                 不在顶栏再抄一份 */}
-            <header className="flex h-topbar shrink-0 items-center border-b border-line px-4">
+            <header className="flex h-topbar shrink-0 items-center border-b border-line px-3 sm:px-4">
               <div className="min-w-0">
                 <h1 className="truncate text-title font-semibold text-ink-1">{active.label}</h1>
                 <p className="truncate text-meta text-ink-3">{active.desc}</p>
               </div>
             </header>
 
-            <main className="min-h-0 flex-1 overflow-y-auto p-4">
+            <main className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
               {tab === 'overview' && <Overview data={overview} error={error} />}
               {tab === 'nodes' && <Nodes />}
               {tab === 'logs' && <Logs />}
